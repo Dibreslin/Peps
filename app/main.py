@@ -494,7 +494,7 @@ st.sidebar.divider()
 st.sidebar.write(f"👋 **{st.session_state.user_name}**")
 st.sidebar.caption(f"📧 {st.session_state.user}")
 st.sidebar.caption(f"Rol: {contexto['rol'].capitalize()}")
-st.sidebar.caption("Versión: aislamiento-profesional-v2 | 20/11/2026")
+st.sidebar.caption("Versión: turnos-v1 | 27/11/2026")
 st.sidebar.divider()
 
 if st.sidebar.button("🚪 Cerrar Sesión", use_container_width=True):
@@ -626,7 +626,200 @@ elif menu == "👤 Pacientes":
 # ============================================
 elif menu == "📆 Turnos":
     st.title("📆 Gestión de Turnos")
-    st.info("🔧 Módulo en desarrollo - Próximamente")
+
+    contexto_actual = get_contexto_usuario()
+    if (not contexto_actual or contexto_actual["rol"] != "profesional"
+            or not contexto_actual.get("id_profesional")
+            or not contexto_actual.get("id_organizacion")):
+        st.error("No se pudo validar el profesional de la sesión.")
+        st.stop()
+
+    profesional_id = contexto_actual["id_profesional"]
+    org_id_contexto = contexto_actual["id_organizacion"]
+
+    st.caption("Agenda y asignación de pacientes. Los datos se limitan al profesional autenticado.")
+
+    # Filtros de agenda
+    col1, col2, col3 = st.columns([2, 2, 1])
+    with col1:
+        fecha_desde_turnos = st.date_input(
+            "Desde", value=date.today(), key="turnos_fecha_desde"
+        )
+    with col2:
+        fecha_hasta_turnos = st.date_input(
+            "Hasta", value=date.today() + timedelta(days=30), key="turnos_fecha_hasta"
+        )
+    with col3:
+        estado_filtro_turnos = st.selectbox(
+            "Estado",
+            ["todos", "disponible", "programado", "confirmado", "realizado", "cancelado"],
+            key="turnos_estado_filtro"
+        )
+
+    if fecha_desde_turnos > fecha_hasta_turnos:
+        st.warning("La fecha inicial no puede ser posterior a la fecha final.")
+    else:
+        try:
+            consulta_turnos = (
+                supabase.table("turnos")
+                .select("*, pacientes(nombre, apellido)")
+                .eq("id_organizacion", org_id_contexto)
+                .eq("id_profesional", profesional_id)
+                .gte("fecha", fecha_desde_turnos.isoformat())
+                .lte("fecha", fecha_hasta_turnos.isoformat())
+                .is_("fecha_caducacion", "null")
+                .order("fecha")
+                .order("hora_inicio")
+            )
+            if estado_filtro_turnos != "todos":
+                consulta_turnos = consulta_turnos.eq("estado", estado_filtro_turnos)
+
+            respuesta_turnos = consulta_turnos.execute()
+            filas_turnos = respuesta_turnos.data or []
+
+            if filas_turnos:
+                df_turnos = pd.DataFrame(filas_turnos)
+                df_turnos["paciente_nombre"] = df_turnos["pacientes"].apply(
+                    lambda x: (
+                        f"{x.get('nombre', '')} {x.get('apellido', '')}".strip()
+                        if isinstance(x, dict) and x else "Sin asignar"
+                    )
+                )
+                df_agenda = df_turnos[
+                    ["fecha", "hora_inicio", "hora_fin", "paciente_nombre", "estado"]
+                ].copy()
+                df_agenda.columns = ["Fecha", "Inicio", "Fin", "Paciente", "Estado"]
+                st.dataframe(
+                    df_agenda,
+                    use_container_width=True,
+                    hide_index=True
+                )
+                st.caption(f"Total de turnos encontrados: {len(df_turnos)}")
+
+                # Selección inequívoca de un turno para operar.
+                opciones_turnos = []
+                for _, fila in df_turnos.iterrows():
+                    paciente_label = fila["paciente_nombre"]
+                    opciones_turnos.append({
+                        "id": fila["id_turno"],
+                        "label": (
+                            f"{fila['fecha']} | {str(fila['hora_inicio'])[:5]} | "
+                            f"{paciente_label} | {fila['estado']}"
+                        )
+                    })
+
+                st.divider()
+                st.subheader("Acciones sobre un turno")
+                turno_elegido = st.selectbox(
+                    "Seleccioná el turno",
+                    options=opciones_turnos,
+                    format_func=lambda x: x["label"],
+                    key="turnos_accion_seleccion"
+                )
+                turno_seleccionado_df = df_turnos[
+                    df_turnos["id_turno"] == turno_elegido["id"]
+                ]
+                if not turno_seleccionado_df.empty:
+                    turno_actual = turno_seleccionado_df.iloc[0]
+                    estado_actual = turno_actual["estado"]
+
+                    col_accion1, col_accion2 = st.columns(2)
+
+                    with col_accion1:
+                        st.markdown("**Asignar paciente**")
+                        if estado_actual == "disponible":
+                            pacientes_turnos = get_pacientes()
+                            if not pacientes_turnos.empty:
+                                pacientes_turnos = pacientes_turnos.sort_values(
+                                    ["apellido", "nombre"]
+                                )
+                                paciente_id = st.selectbox(
+                                    "Paciente",
+                                    options=pacientes_turnos["id_paciente"].tolist(),
+                                    format_func=lambda pid: (
+                                        f"{pacientes_turnos.loc[pacientes_turnos['id_paciente'] == pid, 'apellido'].iloc[0]}, "
+                                        f"{pacientes_turnos.loc[pacientes_turnos['id_paciente'] == pid, 'nombre'].iloc[0]}"
+                                    ),
+                                    key="turnos_paciente_a_asignar"
+                                )
+                                if st.button(
+                                    "Asignar y programar",
+                                    type="primary",
+                                    key="turnos_btn_asignar"
+                                ):
+                                    try:
+                                        actualizacion = (
+                                            supabase.table("turnos")
+                                            .update({
+                                                "id_paciente": paciente_id,
+                                                "estado": "programado"
+                                            })
+                                            .eq("id_turno", turno_elegido["id"])
+                                            .eq("id_organizacion", org_id_contexto)
+                                            .eq("id_profesional", profesional_id)
+                                            .eq("estado", "disponible")
+                                            .is_("fecha_caducacion", "null")
+                                            .select("id_turno")
+                                            .execute()
+                                        )
+                                        if actualizacion.data:
+                                            st.success("Paciente asignado y turno programado.")
+                                            st.rerun()
+                                        else:
+                                            st.warning(
+                                                "El turno ya no está disponible. Actualizá la agenda."
+                                            )
+                                    except Exception as e:
+                                        st.error(f"No se pudo asignar el paciente: {str(e)}")
+                            else:
+                                st.info("Todavía no hay pacientes activos para asignar.")
+                        else:
+                            st.info(
+                                "La asignación solo está habilitada para horarios disponibles. "
+                                f"Estado actual: {estado_actual}."
+                            )
+
+                    with col_accion2:
+                        st.markdown("**Cancelar y liberar horario**")
+                        if estado_actual == "programado":
+                            motivo_turno = st.text_input(
+                                "Motivo (opcional)",
+                                key="turnos_motivo_cancelacion"
+                            )
+                            if st.button(
+                                "Cancelar turno",
+                                key="turnos_btn_cancelar"
+                            ):
+                                with st.spinner("Procesando cancelación..."):
+                                    resultado_cancelacion = cancelar_turno_y_reprogramar(
+                                        turno_elegido["id"],
+                                        motivo_turno or "Cancelado por el profesional"
+                                    )
+                                if resultado_cancelacion.get("error"):
+                                    st.error(resultado_cancelacion["error"])
+                                elif resultado_cancelacion.get("success"):
+                                    st.success(
+                                        "Turno cancelado y horario liberado. "
+                                        "La operación fue confirmada por Supabase."
+                                    )
+                                    st.rerun()
+                                else:
+                                    st.error("Supabase no confirmó la cancelación.")
+                        else:
+                            st.info(
+                                "La cancelación transaccional está habilitada únicamente "
+                                "para turnos en estado programado."
+                            )
+
+                    st.caption(
+                        "No se ofrece un selector libre de estados: las transiciones deben "
+                        "respetar las reglas de negocio y la función SQL vigente."
+                    )
+            else:
+                st.info("No hay turnos para los filtros seleccionados.")
+
+        except Exception as e:
+            st.error(f"Error al cargar o gestionar la agenda: {str(e)}")
 
 # ============================================
 # PAGOS
@@ -737,164 +930,11 @@ elif menu == "⏰ Disponibilidad":
                         st.session_state["turno_seleccionado_id"] = turno_desde_grilla
                         st.session_state.contador_grilla += 1
                 
-                # ============================================
-                # SECCIÓN DE ACCIONES
-                # ============================================
-                st.subheader("🔧 Acciones sobre turnos")
-                
-                turnos_opciones = []
-                for _, row in df.iterrows():
-                    turnos_opciones.append({
-                        "id": row["id_turno"],
-                        "label": f"{row['fecha']} {row['hora_inicio']} - {row['estado']}"
-                    })
-                
-                if turnos_opciones:
-                    key_dinamica = f"turno_seleccionado_acciones_{st.session_state.contador_grilla}"
-                    
-                    opciones_ids = [op["id"] for op in turnos_opciones]
-                    turno_guardado = st.session_state.get("turno_seleccionado_id", None)
-                    
-                    if turno_guardado and turno_guardado in opciones_ids:
-                        idx_default = opciones_ids.index(turno_guardado)
-                    else:
-                        idx_default = 0
-                    
-                    turno_seleccionado = st.selectbox(
-                        "Seleccioná un turno para modificar",
-                        options=turnos_opciones,
-                        format_func=lambda x: x["label"],
-                        index=idx_default,
-                        key=key_dinamica
-                    )
-                    
-                    if turno_seleccionado:
-                        st.session_state["turno_seleccionado_id"] = turno_seleccionado["id"]
-                    
-                    if turno_seleccionado:
-                        turno_data_filtrado = df[df["id_turno"] == turno_seleccionado["id"]]
-                        
-                        if turno_data_filtrado.empty:
-                            st.stop()
-                        
-                        turno_data = turno_data_filtrado.iloc[0]
-                        estado_actual = turno_data["estado"]
-                        
-                        col1, col2, col3 = st.columns(3)
-                        
-                        with col1:
-                            st.markdown("**🔄 Cambiar estado**")
-                            
-                            if estado_actual not in ["realizado", "cancelado"]:
-                                if estado_actual == "disponible":
-                                    opciones_estado = ["disponible", "programado", "confirmado"]
-                                elif estado_actual == "programado":
-                                    opciones_estado = ["programado", "confirmado", "realizado"]
-                                elif estado_actual == "confirmado":
-                                    opciones_estado = ["confirmado", "realizado"]
-                                else:
-                                    opciones_estado = [estado_actual]
-                                
-                                idx_actual = opciones_estado.index(estado_actual) if estado_actual in opciones_estado else 0
-                                
-                                nuevo_estado = st.selectbox(
-                                    "Nuevo estado",
-                                    options=opciones_estado,
-                                    index=idx_actual,
-                                    key="nuevo_estado_acciones"
-                                )
-                                
-                                if st.button("🔄 Actualizar", key="btn_actualizar_acciones"):
-                                    try:
-                                        supabase.table("turnos")\
-                                            .update({"estado": nuevo_estado})\
-                                            .eq("id_turno", turno_seleccionado["id"])\
-                                            .eq("id_organizacion", org_id_contexto)\
-                                            .eq("id_profesional", profesional_id)\
-                                            .execute()
-                                        st.success(f"✅ Estado actualizado a **{nuevo_estado}**")
-                                        st.rerun()
-                                    except Exception as e:
-                                        st.error(f"❌ Error: {str(e)}")
-                            else:
-                                st.info(f"Este turno está **{estado_actual}** y no se puede modificar")
-                        
-                        with col2:
-                            st.markdown("**🗑️ Cancelar turno**")
-                            
-                            if estado_actual == "programado":
-                                try:
-                                    fecha_hora_turno = datetime.combine(
-                                        datetime.strptime(turno_data["fecha"], "%Y-%m-%d").date(),
-                                        datetime.strptime(turno_data["hora_inicio"], "%H:%M:%S").time()
-                                    )
-                                    es_futuro = fecha_hora_turno > datetime.now()
-                                except:
-                                    es_futuro = True
-                                
-                                if es_futuro:
-                                    motivo = st.text_input("Motivo de cancelación (opcional)", key="motivo_cancelacion_acciones")
-                                    
-                                    if st.button("🗑️ Cancelar y liberar horario", type="secondary", key="btn_cancelar_acciones"):
-                                        with st.spinner("🔄 Cancelando turno..."):
-                                            resultado = cancelar_turno_y_reprogramar(
-                                                turno_seleccionado["id"],
-                                                motivo or "Cancelado por usuario"
-                                            )
-                                        
-                                        if "error" in resultado:
-                                            st.error(f"❌ {resultado['error']}")
-                                        else:
-                                            st.success(f"✅ {resultado['message']}")
-                                            # LIMPIAR SELECCIÓN DE LA GRILLA
-                                            st.session_state["turno_seleccionado_id"] = None
-                                            st.session_state.contador_grilla += 1
-                                            st.rerun()
-                                else:
-                                    st.info("🔒 Este turno ya pasó y no se puede cancelar")
-                            else:
-                                st.info(
-                                    "La cancelación transaccional actual admite turnos programados. "
-                                    "Los horarios disponibles no necesitan cancelación y los confirmados "
-                                    "requieren ampliar la regla SQL antes de habilitar esa acción."
-                                )
-                        
-                        with col3:
-                            st.markdown("**👤 Asignar paciente**")
-                            
-                            if estado_actual == "disponible":
-                                pacientes_df = get_pacientes()
-                                
-                                if not pacientes_df.empty:
-                                    paciente_seleccionado = st.selectbox(
-                                        "Seleccionar paciente",
-                                        options=pacientes_df["id_paciente"].tolist(),
-                                        format_func=lambda x: f"{pacientes_df[pacientes_df['id_paciente']==x]['nombre'].iloc[0]} {pacientes_df[pacientes_df['id_paciente']==x]['apellido'].iloc[0]}",
-                                        key="paciente_asignar_acciones"
-                                    )
-                                    
-                                    if st.button("📌 Asignar", key="btn_asignar_acciones"):
-                                        try:
-                                            supabase.table("turnos")\
-                                                .update({
-                                                    "id_paciente": paciente_seleccionado,
-                                                    "estado": "programado"
-                                                })\
-                                                .eq("id_turno", turno_seleccionado["id"])\
-                                                .eq("id_organizacion", org_id_contexto)\
-                                                .eq("id_profesional", profesional_id)\
-                                                .eq("estado", "disponible")\
-                                                .execute()
-                                            st.success("✅ Paciente asignado correctamente")
-                                            st.rerun()
-                                        except Exception as e:
-                                            st.error(f"❌ Error: {str(e)}")
-                                else:
-                                    st.info("No hay pacientes registrados")
-                            else:
-                                st.info(f"🔒 Turno {estado_actual}")
-                else:
-                    st.info("No hay turnos para gestionar")
+                st.info(
+                    "La gestión, asignación y cancelación de turnos se realiza desde "
+                    "el módulo **📆 Turnos**. Esta pantalla queda para consultar "
+                    "los horarios generados."
+                )
             else:
                 st.info("No hay turnos en el rango seleccionado")
         
