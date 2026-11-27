@@ -586,7 +586,13 @@ elif menu == "👤 Pacientes":
             with col2:
                 telefono = st.text_input("Teléfono")
                 email = st.text_input("Email")
-                fecha_nac = st.date_input("Fecha de Nacimiento")
+                fecha_nac = st.date_input(
+                    "Fecha de Nacimiento",
+                    value=None,
+                    min_value=date(1900, 1, 1),
+                    max_value=date.today(),
+                    format="DD/MM/YYYY"
+                )
             
             if st.form_submit_button("💾 Guardar Paciente"):
                 if nombre and apellido and nro_doc:
