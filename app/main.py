@@ -645,15 +645,15 @@ elif menu == "📆 Turnos":
 
     st.caption("Agenda y asignación de pacientes. Los datos se limitan al profesional autenticado.")
 
-    # Filtros de agenda
-    col1, col2, col3 = st.columns([2, 2, 1])
+    # Vistas de agenda: día, semana o período personalizado.
+    col1, col2, col3 = st.columns([1.2, 1.5, 1.3])
     with col1:
-        fecha_desde_turnos = st.date_input(
-            "Desde", value=date.today(), key="turnos_fecha_desde"
+        vista_agenda = st.selectbox(
+            "Vista", ["Día", "Semana", "Período"], key="turnos_vista_agenda"
         )
     with col2:
-        fecha_hasta_turnos = st.date_input(
-            "Hasta", value=date.today() + timedelta(days=30), key="turnos_fecha_hasta"
+        fecha_referencia = st.date_input(
+            "Fecha de referencia", value=date.today(), key="turnos_fecha_referencia"
         )
     with col3:
         estado_filtro_turnos = st.selectbox(
@@ -661,6 +661,29 @@ elif menu == "📆 Turnos":
             ["todos", "disponible", "programado", "confirmado", "realizado", "cancelado"],
             key="turnos_estado_filtro"
         )
+
+    if vista_agenda == "Día":
+        fecha_desde_turnos = fecha_referencia
+        fecha_hasta_turnos = fecha_referencia
+    elif vista_agenda == "Semana":
+        fecha_desde_turnos = fecha_referencia - timedelta(days=fecha_referencia.weekday())
+        fecha_hasta_turnos = fecha_desde_turnos + timedelta(days=6)
+    else:
+        col_desde, col_hasta = st.columns(2)
+        with col_desde:
+            fecha_desde_turnos = st.date_input(
+                "Desde", value=fecha_referencia, key="turnos_fecha_desde_personalizado"
+            )
+        with col_hasta:
+            fecha_hasta_turnos = st.date_input(
+                "Hasta", value=fecha_referencia + timedelta(days=30),
+                key="turnos_fecha_hasta_personalizado"
+            )
+
+    st.caption(
+        f"Período mostrado: {fecha_desde_turnos.strftime('%d/%m/%Y')} al "
+        f"{fecha_hasta_turnos.strftime('%d/%m/%Y')}"
+    )
 
     if fecha_desde_turnos > fecha_hasta_turnos:
         st.warning("La fecha inicial no puede ser posterior a la fecha final.")
@@ -691,6 +714,32 @@ elif menu == "📆 Turnos":
                         if isinstance(x, dict) and x else "Sin asignar"
                     )
                 )
+                pacientes_filtro = [{"id": "todos", "nombre": "Todos los pacientes"}]
+                pacientes_vistos = (
+                    df_turnos[["id_paciente", "paciente_nombre"]]
+                    .dropna(subset=["id_paciente"])
+                    .drop_duplicates(subset=["id_paciente"])
+                    .sort_values("paciente_nombre")
+                )
+                for _, paciente_fila in pacientes_vistos.iterrows():
+                    pacientes_filtro.append({
+                        "id": paciente_fila["id_paciente"],
+                        "nombre": paciente_fila["paciente_nombre"]
+                    })
+                paciente_filtro = st.selectbox(
+                    "Paciente", options=pacientes_filtro,
+                    format_func=lambda x: x["nombre"],
+                    key="turnos_filtro_paciente",
+                )
+                if paciente_filtro["id"] != "todos":
+                    df_turnos = df_turnos[
+                        df_turnos["id_paciente"].astype(str) == str(paciente_filtro["id"])
+                    ].copy()
+
+                if df_turnos.empty:
+                    st.info("No hay turnos para el paciente y los filtros seleccionados.")
+                    st.stop()
+
                 df_agenda = df_turnos[
                     ["fecha", "hora_inicio", "hora_fin", "paciente_nombre", "estado"]
                 ].copy()
