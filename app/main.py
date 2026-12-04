@@ -287,7 +287,7 @@ def cancelar_turno_y_reprogramar(turno_id, motivo="Cancelado por el profesional"
 
 def generar_turnos_masivos(
     profesional_id, org_id, dias_seleccionados,
-    hora_inicio, hora_fin, duracion,
+    hora_inicio, hora_fin, duracion, intervalo,
     fecha_desde, fecha_hasta
 ):
     """
@@ -302,7 +302,8 @@ def generar_turnos_masivos(
             str(org_id) != str(contexto["id_organizacion"])):
         return {"error": "El profesional o consultorio no coincide con la sesión."}
 
-    if duracion <= 0 or hora_inicio >= hora_fin or fecha_desde > fecha_hasta:
+    if (duracion <= 0 or intervalo < 0 or hora_inicio >= hora_fin
+            or fecha_desde > fecha_hasta):
         return {"error": "Los parámetros de generación no son válidos."}
 
     dias_map = {
@@ -360,7 +361,8 @@ def generar_turnos_masivos(
                         f"{slot_inicio.strftime('%H:%M')}: {str(e)}"
                     )
 
-                inicio_dt += timedelta(minutes=duracion)
+                # El intervalo se agrega después de cada sesión; no se crea un turno durante ese descanso.
+                inicio_dt += timedelta(minutes=duracion + intervalo)
 
         fecha_actual += timedelta(days=1)
 
@@ -1071,8 +1073,16 @@ elif menu == "⏰ Disponibilidad":
             duracion = st.selectbox(
                 "Duración de la sesión (minutos)",
                 [30, 45, 50, 60, 75, 90],
-                index=2,
+                index=1,
                 key="duracion_disponibilidad"
+            )
+            intervalo = st.number_input(
+                "Intervalo entre sesiones (minutos)",
+                min_value=0,
+                max_value=120,
+                value=15,
+                step=5,
+                key="intervalo_disponibilidad"
             )
             
             fecha_desde = st.date_input(
@@ -1109,8 +1119,13 @@ elif menu == "⏰ Disponibilidad":
                     dias_habiles += 1
                 fecha_actual += timedelta(days=1)
             
-            minutos_totales = (datetime.combine(date.today(), hora_fin) - datetime.combine(date.today(), hora_inicio)).seconds // 60
-            turnos_por_dia = minutos_totales // duracion
+            minutos_totales = int((datetime.combine(date.today(), hora_fin) - datetime.combine(date.today(), hora_inicio)).total_seconds() // 60)
+            # Cuenta sesiones completas incluyendo el intervalo posterior a cada sesión,
+            # pero no exige reservar un intervalo después de la última sesión.
+            turnos_por_dia = (
+                0 if minutos_totales < duracion
+                else 1 + (minutos_totales - duracion) // (duracion + intervalo)
+            )
             total_turnos = dias_habiles * turnos_por_dia
             
             st.info(f"📊 Se generarán aproximadamente **{total_turnos}** turnos en **{dias_habiles}** días hábiles")
@@ -1155,6 +1170,7 @@ elif menu == "⏰ Disponibilidad":
                             hora_inicio,
                             hora_fin,
                             duracion,
+                            intervalo,
                             fecha_desde,
                             fecha_hasta
                         )
