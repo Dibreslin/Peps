@@ -649,7 +649,7 @@ elif menu == "📆 Turnos":
     col1, col2, col3 = st.columns([1.2, 1.5, 1.3])
     with col1:
         vista_agenda = st.selectbox(
-            "Vista", ["Día", "Semana", "Período"], key="turnos_vista_agenda"
+            "Vista", ["Día", "Semana", "Mes", "Período"], key="turnos_vista_agenda"
         )
     with col2:
         fecha_referencia = st.date_input(
@@ -668,6 +668,17 @@ elif menu == "📆 Turnos":
     elif vista_agenda == "Semana":
         fecha_desde_turnos = fecha_referencia - timedelta(days=fecha_referencia.weekday())
         fecha_hasta_turnos = fecha_desde_turnos + timedelta(days=6)
+    elif vista_agenda == "Mes":
+        fecha_desde_turnos = fecha_referencia.replace(day=1)
+        if fecha_desde_turnos.month == 12:
+            primer_dia_mes_siguiente = fecha_desde_turnos.replace(
+                year=fecha_desde_turnos.year + 1, month=1, day=1
+            )
+        else:
+            primer_dia_mes_siguiente = fecha_desde_turnos.replace(
+                month=fecha_desde_turnos.month + 1, day=1
+            )
+        fecha_hasta_turnos = primer_dia_mes_siguiente - timedelta(days=1)
     else:
         col_desde, col_hasta = st.columns(2)
         with col_desde:
@@ -739,6 +750,38 @@ elif menu == "📆 Turnos":
                 if df_turnos.empty:
                     st.info("No hay turnos para el paciente y los filtros seleccionados.")
                     st.stop()
+
+                if vista_agenda == "Mes":
+                    st.subheader("Resumen diario del mes (días con turnos)")
+                    dias_mes = pd.DataFrame({
+                        "Fecha": pd.date_range(
+                            start=fecha_desde_turnos, end=fecha_hasta_turnos, freq="D"
+                        )
+                    })
+                    dias_semana_es = {
+                        0: "Lunes", 1: "Martes", 2: "Miércoles",
+                        3: "Jueves", 4: "Viernes", 5: "Sábado", 6: "Domingo"
+                    }
+                    dias_mes["Día"] = dias_mes["Fecha"].dt.weekday.map(dias_semana_es)
+                    conteo_diario = (
+                        df_turnos.assign(
+                            fecha_dt=pd.to_datetime(df_turnos["fecha"]).dt.normalize()
+                        )
+                        .groupby("fecha_dt")
+                        .size()
+                        .rename("Turnos")
+                        .reset_index()
+                        .rename(columns={"fecha_dt": "Fecha"})
+                    )
+                    resumen_mes = dias_mes.merge(conteo_diario, on="Fecha", how="left")
+                    resumen_mes["Turnos"] = resumen_mes["Turnos"].fillna(0).astype(int)
+                    resumen_mes["Fecha"] = resumen_mes["Fecha"].dt.strftime("%d/%m/%Y")
+                    resumen_mes = resumen_mes[resumen_mes["Turnos"] > 0]
+                    st.dataframe(
+                        resumen_mes,
+                        use_container_width=True,
+                        hide_index=True
+                    )
 
                 df_agenda = df_turnos[
                     ["fecha", "hora_inicio", "hora_fin", "paciente_nombre", "estado"]
