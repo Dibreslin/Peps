@@ -314,10 +314,16 @@ def generar_turnos_masivos(
     creados = 0
     existentes = 0
     errores = []
+    feriados = feriados_nacionales_argentina(fecha_desde.year)
+    for anio in range(fecha_desde.year + 1, fecha_hasta.year + 1):
+        feriados.update(feriados_nacionales_argentina(anio))
+    dias_feriados_omitidos = 0
 
     fecha_actual = fecha_desde
     while fecha_actual <= fecha_hasta:
-        if fecha_actual.weekday() in dias_numeros:
+        if fecha_actual.weekday() in dias_numeros and fecha_actual in feriados:
+            dias_feriados_omitidos += 1
+        elif fecha_actual.weekday() in dias_numeros:
             inicio_dt = datetime.combine(fecha_actual, hora_inicio)
             fin_dt = datetime.combine(fecha_actual, hora_fin)
 
@@ -369,8 +375,72 @@ def generar_turnos_masivos(
     return {
         "creados": creados,
         "existentes": existentes,
+        "dias_feriados_omitidos": dias_feriados_omitidos,
         "errores": errores
     }
+
+
+def calcular_pascua(anio):
+    """Calcula el Domingo de Pascua (algoritmo gregoriano)."""
+    a = anio % 19
+    b = anio // 100
+    c = anio % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    mes = (h + l - 7 * m + 114) // 31
+    dia = ((h + l - 7 * m + 114) % 31) + 1
+    return date(anio, mes, dia)
+
+
+def feriados_nacionales_argentina(anio):
+    """Devuelve feriados nacionales por fecha; no incluye días no laborables optativos."""
+    feriados = {
+        date(anio, 1, 1): "Año Nuevo",
+        date(anio, 3, 24): "Día Nacional de la Memoria por la Verdad y la Justicia",
+        date(anio, 4, 2): "Día del Veterano y de los Caídos en la Guerra de Malvinas",
+        date(anio, 5, 1): "Día del Trabajador",
+        date(anio, 5, 25): "Revolución de Mayo",
+        date(anio, 6, 20): "Paso a la Inmortalidad del General Manuel Belgrano",
+        date(anio, 7, 9): "Día de la Independencia",
+        date(anio, 12, 8): "Inmaculada Concepción de María",
+        date(anio, 12, 25): "Navidad",
+    }
+    pascua = calcular_pascua(anio)
+    feriados[pascua - timedelta(days=48)] = "Carnaval"
+    feriados[pascua - timedelta(days=47)] = "Carnaval"
+    feriados[pascua - timedelta(days=2)] = "Viernes Santo"
+
+    # Feriados trasladables según Ley 27.399, art. 6.
+    trasladables = [
+        (6, 17, "Paso a la Inmortalidad del General Martín Miguel de Güemes"),
+        (8, 17, "Paso a la Inmortalidad del General José de San Martín"),
+        (10, 12, "Día del Respeto a la Diversidad Cultural"),
+        (11, 20, "Día de la Soberanía Nacional"),
+    ]
+    for mes, dia, nombre in trasladables:
+        original = date(anio, mes, dia)
+        if original.weekday() in (1, 2):  # martes o miércoles: lunes anterior
+            fecha_feriado = original - timedelta(days=original.weekday())
+        elif original.weekday() in (3, 4):  # jueves o viernes: lunes siguiente
+            fecha_feriado = original + timedelta(days=7-original.weekday())
+        elif original.weekday() == 0:
+            fecha_feriado = original
+        else:
+            # Sábado/domingo: el traslado requiere decisión de la autoridad.
+            fecha_feriado = original
+        feriados[fecha_feriado] = nombre
+
+    # Día no laborable con fines turísticos fijado oficialmente para 2026.
+    if anio == 2026:
+        feriados[date(2026, 12, 7)] = "Día no laborable con fines turísticos"
+    return feriados
 
 
 # ============================================
@@ -955,7 +1025,7 @@ elif menu == "⏰ Disponibilidad":
     # ============================================
     # TABS
     # ============================================
-    tab1, tab2, tab3 = st.tabs(["📋 Turnos Generados", "🔄 Generar Turnos", "📊 Resumen"])
+    tab1, tab2, tab3, tab4 = st.tabs(["📋 Turnos Generados", "🔄 Generar Turnos", "📊 Resumen", "📅 Feriados"])
     
     # ============================================
     # TAB 1: Ver y gestionar turnos generados
@@ -1113,10 +1183,17 @@ elif menu == "⏰ Disponibilidad":
                 elif dia == "Sábado": dias_numeros.append(5)
                 elif dia == "Domingo": dias_numeros.append(6)
             
+            feriados_periodo = {}
+            for anio in range(fecha_desde.year, fecha_hasta.year + 1):
+                feriados_periodo.update(feriados_nacionales_argentina(anio))
+            dias_feriados_periodo = []
             fecha_actual = fecha_desde
             while fecha_actual <= fecha_hasta:
                 if fecha_actual.weekday() in dias_numeros:
-                    dias_habiles += 1
+                    if fecha_actual in feriados_periodo:
+                        dias_feriados_periodo.append(fecha_actual)
+                    else:
+                        dias_habiles += 1
                 fecha_actual += timedelta(days=1)
             
             minutos_totales = int((datetime.combine(date.today(), hora_fin) - datetime.combine(date.today(), hora_inicio)).total_seconds() // 60)
@@ -1128,7 +1205,10 @@ elif menu == "⏰ Disponibilidad":
             )
             total_turnos = dias_habiles * turnos_por_dia
             
-            st.info(f"📊 Se generarán aproximadamente **{total_turnos}** turnos en **{dias_habiles}** días hábiles")
+            st.info(f"📊 Se generarán aproximadamente **{total_turnos}** turnos en **{dias_habiles}** días laborables. Se excluyen **{len(dias_feriados_periodo)}** feriados/días no laborables configurados.")
+            if dias_feriados_periodo:
+                nombres_feriados = [f"{f.strftime('%d/%m/%Y')} — {feriados_periodo[f]}" for f in dias_feriados_periodo]
+                st.caption("Fechas excluidas: " + "; ".join(nombres_feriados))
             
             col1, col2, col3 = st.columns(3)
             with col1:
@@ -1184,6 +1264,7 @@ elif menu == "⏰ Disponibilidad":
                             st.metric("🆕 Creados", resultado["creados"])
                         with col2:
                             st.metric("📌 Ya existentes", resultado["existentes"])
+                        st.caption(f"Días feriados/no laborables omitidos: {resultado.get('dias_feriados_omitidos', 0)}")
                         if resultado["errores"]:
                             with st.expander(f"⚠️ Ver {len(resultado['errores'])} errores"):
                                 for error in resultado["errores"]:
@@ -1276,6 +1357,90 @@ elif menu == "⏰ Disponibilidad":
             
         except Exception as e:
             st.error(f"❌ Error obteniendo resumen: {str(e)}")
+
+
+    # ============================================
+    # TAB 4: Feriados nacionales y limpieza de horarios existentes
+    # ============================================
+    with tab4:
+        st.subheader("📅 Calendario de feriados nacionales")
+        anio_feriados = st.number_input(
+            "Año a consultar", min_value=2026, max_value=2040, value=2027, step=1, key="anio_feriados"
+        )
+        feriados_anio = feriados_nacionales_argentina(int(anio_feriados))
+        df_feriados = pd.DataFrame([
+            {"Fecha": f.strftime("%d/%m/%Y"), "Día": f.strftime("%A"), "Motivo": motivo}
+            for f, motivo in sorted(feriados_anio.items())
+        ])
+        st.dataframe(df_feriados, use_container_width=True, hide_index=True)
+        st.caption(
+            "Se consideran feriados nacionales y, para 2026, el día no laborable turístico del 7 de diciembre. "
+            "Jueves Santo y otros días no laborables optativos no se bloquean automáticamente. "
+            "Los traslados de feriados que caen sábado o domingo dependen de una decisión oficial."
+        )
+
+        st.divider()
+        st.subheader("Bloquear horarios disponibles ya generados en feriados")
+        c1, c2 = st.columns(2)
+        with c1:
+            limpiar_desde = st.date_input("Desde", value=date(int(anio_feriados), 1, 1), key="limpiar_feriados_desde")
+        with c2:
+            limpiar_hasta = st.date_input("Hasta", value=date(int(anio_feriados), 12, 31), key="limpiar_feriados_hasta")
+
+        if limpiar_desde > limpiar_hasta:
+            st.warning("La fecha inicial debe ser anterior o igual a la fecha final.")
+        else:
+            feriados_limpiar = {}
+            for anio in range(limpiar_desde.year, limpiar_hasta.year + 1):
+                feriados_limpiar.update(feriados_nacionales_argentina(anio))
+            fechas_feriado_rango = [f.isoformat() for f in feriados_limpiar if limpiar_desde <= f <= limpiar_hasta]
+            turnos_feriado = []
+            if fechas_feriado_rango:
+                consulta_feriados = (
+                    supabase.table("turnos")
+                    .select("id_turno, fecha, hora_inicio, hora_fin, estado")
+                    .eq("id_organizacion", org_id_contexto)
+                    .eq("id_profesional", profesional_id)
+                    .eq("estado", "disponible")
+                    .is_("fecha_caducacion", "null")
+                    .in_("fecha", fechas_feriado_rango)
+                    .execute()
+                )
+                turnos_feriado = consulta_feriados.data or []
+            st.info(f"Se encontraron **{len(turnos_feriado)}** horarios disponibles que coinciden con feriados en el período.")
+            st.caption("Solo se desactivarán horarios disponibles sin paciente. Los turnos programados o confirmados no se modifican.")
+            with st.form("bloquear_turnos_feriados"):
+                confirmar_bloqueo = st.checkbox("Confirmo que quiero desactivar estos horarios disponibles", key="confirmar_bloqueo_feriados")
+                ejecutar_bloqueo = st.form_submit_button("Bloquear horarios de feriados", type="primary", use_container_width=True)
+            if ejecutar_bloqueo:
+                if not confirmar_bloqueo:
+                    st.warning("Marcá la confirmación antes de continuar.")
+                elif not turnos_feriado:
+                    st.success("No hay horarios disponibles para bloquear en ese período.")
+                else:
+                    bloqueados = 0
+                    errores_bloqueo = []
+                    for turno_feriado in turnos_feriado:
+                        try:
+                            respuesta_bloqueo = (supabase.table("turnos")
+                                .update({"fecha_caducacion": datetime.now().isoformat()})
+                                .eq("id_turno", turno_feriado["id_turno"])
+                                .eq("id_organizacion", org_id_contexto)
+                                .eq("id_profesional", profesional_id)
+                                .eq("estado", "disponible")
+                                .is_("fecha_caducacion", "null")
+                                .select("id_turno")
+                                .execute())
+                            if respuesta_bloqueo.data:
+                                bloqueados += 1
+                        except Exception as e:
+                            errores_bloqueo.append(f"{turno_feriado['fecha']} {turno_feriado['hora_inicio']}: {e}")
+                    st.success(f"Se desactivaron {bloqueados} horarios disponibles de feriados.")
+                    if errores_bloqueo:
+                        st.error(f"No se pudieron desactivar {len(errores_bloqueo)} horarios:")
+                        for err in errores_bloqueo:
+                            st.code(err)
+                    st.rerun()
 
 
 # ============================================
