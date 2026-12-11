@@ -1205,7 +1205,7 @@ elif menu == "⏰ Disponibilidad":
             )
             total_turnos = dias_habiles * turnos_por_dia
             
-            st.info(f"📊 Se generarán **{total_turnos}** turnos en **{dias_habiles}** días laborables. Se excluyen **{len(dias_feriados_periodo)}** feriados/días no laborables configurados.")
+            st.info(f"📊 Se generarán aproximadamente **{total_turnos}** turnos en **{dias_habiles}** días laborables. Se excluyen **{len(dias_feriados_periodo)}** feriados/días no laborables configurados.")
             if dias_feriados_periodo:
                 nombres_feriados = [f"{f.strftime('%d/%m/%Y')} — {feriados_periodo[f]}" for f in dias_feriados_periodo]
                 st.caption("Fechas excluidas: " + "; ".join(nombres_feriados))
@@ -1452,15 +1452,86 @@ elif menu == "📊 Administración":
         st.stop()
 
     st.title("📊 Administración de PEP'S")
-    st.caption("Gestión de cuentas de consultorios y soporte de plataforma.")
-    st.info(
-        "El módulo de gestión de cuentas está pendiente de implementar. "
-        "Antes de operar sobre organizaciones necesitamos verificar el "
-        "esquema actual de la tabla organizaciones y sus relaciones con usuarios."
-    )
+    st.caption("Gestión de cuentas de consultorios. Acceso limitado a datos administrativos.")
+
+    st.subheader("Consultorios registrados")
+    try:
+        respuesta_admin = supabase.rpc(
+            "peps_admin_listar_organizaciones", {}
+        ).execute()
+        organizaciones = respuesta_admin.data or []
+        df_org = pd.DataFrame(organizaciones)
+
+        if df_org.empty:
+            st.info("No hay consultorios registrados.")
+        else:
+            # Filtros de presentación; la autorización real se aplica en la RPC.
+            col_busqueda, col_estado = st.columns([2, 1])
+            with col_busqueda:
+                busqueda_org = st.text_input(
+                    "Buscar por nombre, razón social o CUIT",
+                    key="admin_busqueda_organizacion"
+                ).strip().lower()
+            with col_estado:
+                filtro_estado_org = st.selectbox(
+                    "Estado", ["Todos", "Activos", "Dados de baja"],
+                    key="admin_filtro_estado_organizacion"
+                )
+
+            df_org["estado"] = df_org["fecha_caducacion"].apply(
+                lambda valor: "Dado de baja" if valor else "Activo"
+            )
+            if filtro_estado_org == "Activos":
+                df_org = df_org[df_org["fecha_caducacion"].isna()]
+            elif filtro_estado_org == "Dados de baja":
+                df_org = df_org[df_org["fecha_caducacion"].notna()]
+
+            if busqueda_org:
+                columnas_busqueda = ["nombre", "razon_social", "cuit"]
+                mascara = df_org[columnas_busqueda].fillna("").astype(str).apply(
+                    lambda columna: columna.str.lower().str.contains(
+                        busqueda_org, regex=False
+                    )
+                ).any(axis=1)
+                df_org = df_org[mascara]
+
+            total_org = len(organizaciones)
+            activos_org = sum(1 for org in organizaciones if not org.get("fecha_caducacion"))
+            dados_baja_org = total_org - activos_org
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Consultorios", total_org)
+            m2.metric("Activos", activos_org)
+            m3.metric("Dados de baja", dados_baja_org)
+
+            columnas = [
+                "nombre", "razon_social", "cuit", "email", "telefono",
+                "profesionales_activos", "usuarios_activos", "estado", "fecha_alta"
+            ]
+            df_mostrar = df_org[columnas].rename(columns={
+                "nombre": "Consultorio",
+                "razon_social": "Razón social",
+                "cuit": "CUIT",
+                "email": "Email",
+                "telefono": "Teléfono",
+                "profesionales_activos": "Profesionales activos",
+                "usuarios_activos": "Usuarios activos",
+                "estado": "Estado",
+                "fecha_alta": "Fecha de alta"
+            })
+            st.dataframe(df_mostrar, use_container_width=True, hide_index=True)
+            st.caption(f"Registros mostrados: {len(df_mostrar)}")
+
+    except Exception as e:
+        st.error("No se pudo cargar la administración de consultorios.")
+        st.code(str(e))
+        st.info(
+            "Si la función aún no existe en Supabase, ejecutá una vez el script "
+            "SQL de administración entregado junto con esta versión."
+        )
+
     st.warning(
-        "Por diseño, el administrador de plataforma no tiene acceso a "
-        "pacientes, turnos, pagos ni información operativa de los consultorios."
+        "El administrador de plataforma no accede a pacientes, turnos, pagos "
+        "ni otra información clínica u operativa de los consultorios."
     )
 
 # ============================================
