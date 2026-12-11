@@ -1205,7 +1205,7 @@ elif menu == "⏰ Disponibilidad":
             )
             total_turnos = dias_habiles * turnos_por_dia
             
-            st.info(f"📊 Se generarán aproximadamente **{total_turnos}** turnos en **{dias_habiles}** días laborables. Se excluyen **{len(dias_feriados_periodo)}** feriados/días no laborables configurados.")
+            st.info(f"📊 Se generarán **{total_turnos}** turnos en **{dias_habiles}** días laborables. Se excluyen **{len(dias_feriados_periodo)}** feriados/días no laborables configurados.")
             if dias_feriados_periodo:
                 nombres_feriados = [f"{f.strftime('%d/%m/%Y')} — {feriados_periodo[f]}" for f in dias_feriados_periodo]
                 st.caption("Fechas excluidas: " + "; ".join(nombres_feriados))
