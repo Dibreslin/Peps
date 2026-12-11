@@ -1529,6 +1529,45 @@ elif menu == "📊 Administración":
             "SQL de administración entregado junto con esta versión."
         )
 
+    st.divider()
+    st.subheader("➕ Registrar nuevo consultorio")
+    with st.form("admin_nuevo_consultorio", clear_on_submit=True):
+        nombre_nuevo = st.text_input("Nombre del consultorio *", max_chars=150)
+        razon_social_nueva = st.text_input("Razón social", max_chars=200)
+        cuit_nuevo = st.text_input("CUIT", max_chars=20, help="Opcional. Si se informa, debe ser único.")
+        col_email_nuevo, col_telefono_nuevo = st.columns(2)
+        with col_email_nuevo:
+            email_nuevo = st.text_input("Email", max_chars=254)
+        with col_telefono_nuevo:
+            telefono_nuevo = st.text_input("Teléfono", max_chars=50)
+        confirmar_alta_org = st.form_submit_button(
+            "Guardar consultorio", type="primary", use_container_width=True
+        )
+
+    if confirmar_alta_org:
+        if not nombre_nuevo.strip():
+            st.error("El nombre del consultorio es obligatorio.")
+        else:
+            try:
+                alta_org = supabase.rpc(
+                    "peps_admin_crear_organizacion",
+                    {
+                        "p_nombre": nombre_nuevo.strip(),
+                        "p_razon_social": razon_social_nueva.strip() or None,
+                        "p_cuit": cuit_nuevo.strip() or None,
+                        "p_email": email_nuevo.strip() or None,
+                        "p_telefono": telefono_nuevo.strip() or None,
+                    }
+                ).execute()
+                st.success("Consultorio registrado correctamente.")
+                st.rerun()
+            except Exception as e:
+                error_alta = str(e)
+                if "duplicate key" in error_alta.lower() or "organizaciones_cuit_key" in error_alta.lower():
+                    st.error("Ese CUIT ya está registrado en otro consultorio.")
+                else:
+                    st.error(f"No se pudo registrar el consultorio: {error_alta}")
+
     st.warning(
         "El administrador de plataforma no accede a pacientes, turnos, pagos "
         "ni otra información clínica u operativa de los consultorios."
