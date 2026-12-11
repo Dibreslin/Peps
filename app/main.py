@@ -1521,6 +1521,54 @@ elif menu == "📊 Administración":
             st.dataframe(df_mostrar, use_container_width=True, hide_index=True)
             st.caption(f"Registros mostrados: {len(df_mostrar)}")
 
+            # Baja logica: solo se ofrecen organizaciones activas.
+            organizaciones_activas = [
+                org for org in organizaciones if not org.get("fecha_caducacion")
+            ]
+            st.divider()
+            st.subheader("Dar de baja un consultorio")
+            st.caption(
+                "La baja es lógica: conserva el registro y su historial. "
+                "Por seguridad, esta operación solo se permite si el consultorio "
+                "no tiene profesionales ni usuarios activos."
+            )
+            if organizaciones_activas:
+                opciones_baja = {
+                    org["id_organizacion"]: org for org in organizaciones_activas
+                }
+                with st.form("admin_baja_consultorio"):
+                    id_org_baja = st.selectbox(
+                        "Consultorio a dar de baja",
+                        options=list(opciones_baja.keys()),
+                        format_func=lambda org_id: (
+                            f"{opciones_baja[org_id]['nombre']}"
+                            + (f" — CUIT {opciones_baja[org_id]['cuit']}"
+                               if opciones_baja[org_id].get("cuit") else "")
+                        ),
+                    )
+                    confirmar_baja_org = st.checkbox(
+                        "Confirmo que quiero dar de baja este consultorio."
+                    )
+                    ejecutar_baja_org = st.form_submit_button(
+                        "Dar de baja consultorio", type="primary",
+                        use_container_width=True
+                    )
+                if ejecutar_baja_org:
+                    if not confirmar_baja_org:
+                        st.error("Debés confirmar la baja antes de continuar.")
+                    else:
+                        try:
+                            supabase.rpc(
+                                "peps_admin_dar_baja_organizacion",
+                                {"p_id_organizacion": id_org_baja}
+                            ).execute()
+                            st.success("Consultorio dado de baja correctamente.")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"No se pudo dar de baja el consultorio: {e}")
+            else:
+                st.info("No hay consultorios activos para dar de baja.")
+
     except Exception as e:
         st.error("No se pudo cargar la administración de consultorios.")
         st.code(str(e))
