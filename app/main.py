@@ -1573,25 +1573,19 @@ elif menu == "📊 Administración":
                                if opciones_baja[org_id].get("cuit") else "")
                         ),
                     )
-                    confirmar_baja_org = st.checkbox(
-                        "Confirmo que quiero dar de baja este consultorio."
-                    )
                     ejecutar_baja_org = st.form_submit_button(
                         "Dar de baja consultorio", type="primary",
                         use_container_width=True
                     )
                 if ejecutar_baja_org:
-                    if not confirmar_baja_org:
-                        st.error("Debés confirmar la baja antes de continuar.")
-                    else:
-                        try:
-                            supabase.rpc(
-                                "peps_admin_dar_baja_organizacion",
-                                {"p_id_organizacion": id_org_baja}
-                            ).execute()
-                            notificar_y_refrescar("Consultorio dado de baja correctamente.")
-                        except Exception as e:
-                            st.error(f"No se pudo dar de baja el consultorio: {e}")
+                    try:
+                        supabase.rpc(
+                            "peps_admin_dar_baja_organizacion",
+                            {"p_id_organizacion": id_org_baja}
+                        ).execute()
+                        notificar_y_refrescar("Consultorio dado de baja correctamente.")
+                    except Exception as e:
+                        st.error(f"No se pudo dar de baja el consultorio: {e}")
             else:
                 st.info("No hay consultorios activos para dar de baja.")
 
