@@ -51,6 +51,12 @@ if "contador_grilla" not in st.session_state:
     st.session_state.contador_grilla = 0
 
 
+def notificar_y_refrescar(mensaje, tipo="success"):
+    """Muestra una notificación después del rerun que actualiza la grilla."""
+    st.session_state["peps_mensaje_pendiente"] = {"mensaje": mensaje, "tipo": tipo}
+    st.rerun()
+
+
 # ============================================
 # CONEXIÓN A SUPABASE POR SESIÓN
 # ============================================
@@ -66,6 +72,18 @@ try:
         )
 
     supabase = st.session_state.supabase_client
+
+    # Los mensajes se conservan a través del rerun que refresca los datos.
+    mensaje_pendiente = st.session_state.pop("peps_mensaje_pendiente", None)
+    if mensaje_pendiente:
+        tipo_mensaje = mensaje_pendiente.get("tipo", "success")
+        if tipo_mensaje == "success":
+            st.toast(mensaje_pendiente["mensaje"], icon="✅")
+            st.success(mensaje_pendiente["mensaje"])
+        elif tipo_mensaje == "warning":
+            st.warning(mensaje_pendiente["mensaje"])
+        else:
+            st.info(mensaje_pendiente["mensaje"])
 
 except Exception as e:
     st.error(f"❌ Error de conexión: {str(e)}")
@@ -688,8 +706,7 @@ elif menu == "👤 Pacientes":
                             "fecha_nacimiento": fecha_nac.isoformat() if fecha_nac else None
                         }
                         insertar_con_auditoria("pacientes", data)
-                        st.success("✅ Paciente guardado correctamente")
-                        st.rerun()
+                        notificar_y_refrescar("Paciente guardado correctamente.")
                     except Exception as e:
                         error_msg = str(e)
                         if "duplicate key" in error_msg or "uk_paciente_org_doc" in error_msg:
@@ -933,8 +950,7 @@ elif menu == "📆 Turnos":
                                             .execute()
                                         )
                                         if actualizacion.data:
-                                            st.success("Paciente asignado y turno programado.")
-                                            st.rerun()
+                                            notificar_y_refrescar("Paciente asignado y turno programado.")
                                         else:
                                             st.warning(
                                                 "El turno ya no está disponible. Actualizá la agenda."
@@ -968,11 +984,9 @@ elif menu == "📆 Turnos":
                                 if resultado_cancelacion.get("error"):
                                     st.error(resultado_cancelacion["error"])
                                 elif resultado_cancelacion.get("success"):
-                                    st.success(
-                                        "Turno cancelado y horario liberado. "
-                                        "La operación fue confirmada por Supabase."
+                                    notificar_y_refrescar(
+                                        "Turno cancelado y horario liberado correctamente."
                                     )
-                                    st.rerun()
                                 else:
                                     st.error("Supabase no confirmó la cancelación.")
                         else:
@@ -1271,7 +1285,10 @@ elif menu == "⏰ Disponibilidad":
                                     st.code(error)
                         
                         if resultado["creados"] > 0:
-                            st.rerun()
+                            notificar_y_refrescar(
+                                f"Generación finalizada: {resultado['creados']} turnos creados y "
+                                f"{resultado['existentes']} ya existentes."
+                            )
     
     # ============================================
     # TAB 3: Resumen
@@ -1435,12 +1452,16 @@ elif menu == "⏰ Disponibilidad":
                                 bloqueados += 1
                         except Exception as e:
                             errores_bloqueo.append(f"{turno_feriado['fecha']} {turno_feriado['hora_inicio']}: {e}")
-                    st.success(f"Se desactivaron {bloqueados} horarios disponibles de feriados.")
                     if errores_bloqueo:
                         st.error(f"No se pudieron desactivar {len(errores_bloqueo)} horarios:")
                         for err in errores_bloqueo:
                             st.code(err)
-                    st.rerun()
+                    if bloqueados > 0:
+                        notificar_y_refrescar(
+                            f"Se desactivaron {bloqueados} horarios disponibles de feriados."
+                        )
+                    else:
+                        st.info("No se modificaron horarios.")
 
 
 # ============================================
@@ -1478,13 +1499,19 @@ elif menu == "📊 Administración":
                     key="admin_filtro_estado_organizacion"
                 )
 
-            df_org["estado"] = df_org["fecha_caducacion"].apply(
-                lambda valor: "Dado de baja" if valor else "Activo"
+            # Pandas convierte los NULL recibidos desde Supabase en NaN.
+            # bool(NaN) es True; por eso no se debe evaluar la fecha directamente.
+            fecha_baja_org = pd.to_datetime(
+                df_org["fecha_caducacion"], errors="coerce", utc=True
+            )
+            org_activa_mask = fecha_baja_org.isna()
+            df_org["estado"] = org_activa_mask.map(
+                {True: "Activo", False: "Dado de baja"}
             )
             if filtro_estado_org == "Activos":
-                df_org = df_org[df_org["fecha_caducacion"].isna()]
+                df_org = df_org[org_activa_mask]
             elif filtro_estado_org == "Dados de baja":
-                df_org = df_org[df_org["fecha_caducacion"].notna()]
+                df_org = df_org[~org_activa_mask]
 
             if busqueda_org:
                 columnas_busqueda = ["nombre", "razon_social", "cuit"]
@@ -1496,7 +1523,7 @@ elif menu == "📊 Administración":
                 df_org = df_org[mascara]
 
             total_org = len(organizaciones)
-            activos_org = sum(1 for org in organizaciones if not org.get("fecha_caducacion"))
+            activos_org = int(org_activa_mask.sum())
             dados_baja_org = total_org - activos_org
             m1, m2, m3 = st.columns(3)
             m1.metric("Consultorios", total_org)
@@ -1562,8 +1589,7 @@ elif menu == "📊 Administración":
                                 "peps_admin_dar_baja_organizacion",
                                 {"p_id_organizacion": id_org_baja}
                             ).execute()
-                            st.success("Consultorio dado de baja correctamente.")
-                            st.rerun()
+                            notificar_y_refrescar("Consultorio dado de baja correctamente.")
                         except Exception as e:
                             st.error(f"No se pudo dar de baja el consultorio: {e}")
             else:
@@ -1607,8 +1633,7 @@ elif menu == "📊 Administración":
                         "p_telefono": telefono_nuevo.strip() or None,
                     }
                 ).execute()
-                st.success("Consultorio registrado correctamente.")
-                st.rerun()
+                notificar_y_refrescar("Consultorio registrado correctamente.")
             except Exception as e:
                 error_alta = str(e)
                 if "duplicate key" in error_alta.lower() or "organizaciones_cuit_key" in error_alta.lower():
