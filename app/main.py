@@ -1015,6 +1015,9 @@ elif menu == "💰 Pagos":
 # ============================================
 # OBRAS SOCIALES Y PLANES
 # ============================================
+# ============================================
+# OBRAS SOCIALES Y PLANES
+# ============================================
 elif menu == "🏥 Obras Sociales":
     st.title("🏥 Obras Sociales y Planes")
 
@@ -1032,16 +1035,22 @@ elif menu == "🏥 Obras Sociales":
                 .select("id_obra_social, nombre, codigo, fecha_alta")
                 .eq("id_organizacion", org_id)
                 .is_("fecha_caducacion", "null")
-                .order("nombre")
-                .execute().data or [])
+                .order("nombre").execute().data or [])
 
     def cargar_planes(id_obra_social):
         return (supabase.table("planes_obra_social")
                 .select("id_plan, id_obra_social, nombre, codigo, tiene_copago, importe_copago, moneda, fecha_alta")
                 .eq("id_obra_social", id_obra_social)
                 .is_("fecha_caducacion", "null")
-                .order("nombre")
-                .execute().data or [])
+                .order("nombre").execute().data or [])
+
+    # Navegación persistente: listado de obras sociales o administración de planes.
+    if "os_vista" not in st.session_state:
+        st.session_state["os_vista"] = "obras"
+    if "os_accion" not in st.session_state:
+        st.session_state["os_accion"] = "ver"
+    if "os_plan_accion" not in st.session_state:
+        st.session_state["os_plan_accion"] = "ver"
 
     try:
         obras = cargar_obras_sociales()
@@ -1050,12 +1059,11 @@ elif menu == "🏥 Obras Sociales":
         st.stop()
 
     total_planes = 0
-    if obras:
-        try:
-            for obra in obras:
-                total_planes += len(cargar_planes(obra["id_obra_social"]))
-        except Exception:
-            total_planes = 0
+    try:
+        for obra in obras:
+            total_planes += len(cargar_planes(obra["id_obra_social"]))
+    except Exception:
+        total_planes = 0
 
     met1, met2, met3 = st.columns(3)
     met1.metric("Obras sociales activas", len(obras))
@@ -1063,233 +1071,228 @@ elif menu == "🏥 Obras Sociales":
     met3.metric("Consultorio", "Actual")
     st.divider()
 
-    tab_obras, tab_planes = st.tabs(["🏥 Obras sociales", "📋 Planes"])
+    # ----------------------------------------------------
+    # PANTALLA 1: OBRAS SOCIALES
+    # ----------------------------------------------------
+    if st.session_state["os_vista"] == "obras":
+        st.subheader("Obras sociales")
+        st.caption("Buscá una obra social, seleccioná una para editarla o administrá sus planes.")
 
-    with tab_obras:
-        col_buscar, col_accion = st.columns([3, 1])
-        with col_buscar:
-            busqueda_obra = st.text_input(
-                "Buscar obra social", placeholder="Nombre o código...",
-                key="os_busqueda"
-            ).strip().lower()
-        with col_accion:
+        c_buscar, c_nueva = st.columns([4, 1.3])
+        with c_buscar:
+            busqueda_obra = st.text_input("Buscar por nombre o código", placeholder="Ej.: OSDE, 210...", key="os_busqueda").strip().lower()
+        with c_nueva:
             st.write("")
-            if st.button("➕ Nueva obra social", use_container_width=True,
-                          type="primary", key="os_nueva"):
-                st.session_state["os_modo_nuevo"] = True
+            if st.button("➕ Nueva obra social", type="primary", use_container_width=True, key="os_nueva_v2"):
+                st.session_state["os_accion"] = "nueva"
+                st.rerun()
 
-        obras_filtradas = [o for o in obras if
-            not busqueda_obra or busqueda_obra in (o.get("nombre") or "").lower()
+        obras_filtradas = [o for o in obras if not busqueda_obra
+            or busqueda_obra in (o.get("nombre") or "").lower()
             or busqueda_obra in (o.get("codigo") or "").lower()]
 
-        col_lista, col_form = st.columns([1.05, 1.45], gap="large")
-        with col_lista:
-            st.subheader("Listado")
-            if obras_filtradas:
-                df_obras = pd.DataFrame([
-                    {"Obra social": o["nombre"], "Código": o.get("codigo") or "—"}
-                    for o in obras_filtradas
-                ])
-                st.dataframe(df_obras, use_container_width=True, hide_index=True,
-                             height=min(390, 42 + 35 * len(df_obras)))
-                opciones_obra = {f'{o["nombre"]}  ·  {o.get("codigo") or "Sin código"}  ·  {o["id_obra_social"][:6]}': o
-                                 for o in obras_filtradas}
-                etiquetas_obra = list(opciones_obra.keys())
-                if st.session_state.get("os_modo_nuevo"):
-                    st.session_state.pop("os_obra_seleccionada", None)
-                seleccion_actual = st.session_state.get("os_obra_seleccionada")
-                indice = etiquetas_obra.index(seleccion_actual) if seleccion_actual in etiquetas_obra else 0
-                seleccion = st.selectbox("Seleccionar para editar", etiquetas_obra,
-                                         index=indice, key="os_selector")
-                obra_sel = opciones_obra[seleccion]
-                st.session_state["os_obra_seleccionada"] = seleccion
-            else:
-                obra_sel = None
-                st.info("No hay obras sociales que coincidan con la búsqueda.")
+        if obras_filtradas:
+            opciones_obra = {f'{o["nombre"]}  ·  {o.get("codigo") or "Sin código"}  ·  {o["id_obra_social"][:6]}': o for o in obras_filtradas}
+            labels_obra = list(opciones_obra.keys())
+            seleccion_previa = st.session_state.get("os_seleccion_label")
+            indice = labels_obra.index(seleccion_previa) if seleccion_previa in labels_obra else 0
+            seleccion_label = st.selectbox("Obra social seleccionada", labels_obra, index=indice, key="os_selector_v2")
+            obra_sel = opciones_obra[seleccion_label]
+            st.session_state["os_seleccion_label"] = seleccion_label
 
-        with col_form:
-            es_nueva = st.session_state.get("os_modo_nuevo", False) or obra_sel is None
-            st.subheader("Nueva obra social" if es_nueva else "Editar obra social")
-            with st.form("form_obra_social", clear_on_submit=False):
-                clave_os = "nuevo" if es_nueva else obra_sel["id_obra_social"]
-                nombre_os = st.text_input("Nombre *", value="" if es_nueva else obra_sel["nombre"],
-                                          max_chars=120, key=f"os_nombre_{clave_os}")
-                codigo_os = st.text_input("Código", value="" if es_nueva else (obra_sel.get("codigo") or ""),
-                                          max_chars=20, key=f"os_codigo_{clave_os}")
-                guardar_os = st.form_submit_button(
-                    "💾 Crear obra social" if es_nueva else "💾 Guardar cambios",
-                    use_container_width=True, type="primary")
+            df_obras = pd.DataFrame([{
+                "Obra social": o["nombre"], "Código": o.get("codigo") or "—",
+                "Planes activos": len(cargar_planes(o["id_obra_social"]))
+            } for o in obras_filtradas])
+            st.dataframe(df_obras, use_container_width=True, hide_index=True,
+                         height=min(360, 42 + 35 * len(df_obras)))
 
-            if guardar_os:
-                if not nombre_os.strip():
-                    st.error("El nombre de la obra social es obligatorio.")
-                else:
-                    try:
-                        datos_os = {"nombre": nombre_os.strip(),
-                                    "codigo": codigo_os.strip() or None}
-                        if es_nueva:
-                            datos_os.update({"id_organizacion": org_id,
-                                             "usuario_alta": usuario_id,
-                                             "fecha_alta": datetime.now().isoformat()})
-                            supabase.table("obras_sociales").insert(datos_os).execute()
-                            st.session_state["os_modo_nuevo"] = False
-                            notificar_y_refrescar("Obra social creada correctamente.")
-                        else:
-                            (supabase.table("obras_sociales").update(datos_os)
-                             .eq("id_obra_social", obra_sel["id_obra_social"])
-                             .eq("id_organizacion", org_id)
-                             .is_("fecha_caducacion", "null").execute())
-                            st.session_state["os_modo_nuevo"] = False
-                            notificar_y_refrescar("Obra social actualizada correctamente.")
-                    except Exception as e:
-                        st.error(f"No se pudo guardar la obra social: {e}")
-
-            if not es_nueva and obra_sel:
-                st.divider()
-                st.markdown("**Baja lógica**")
-                st.caption("La obra social solo puede darse de baja si no tiene planes activos.")
-                confirmar_baja_os = st.checkbox("Confirmo la baja de esta obra social",
-                                                key=f'conf_baja_os_{obra_sel["id_obra_social"]}')
-                if st.button("🗑️ Dar de baja obra social", disabled=not confirmar_baja_os,
-                             use_container_width=True, key="os_baja"):
-                    try:
-                        planes_activos = cargar_planes(obra_sel["id_obra_social"])
-                        if planes_activos:
-                            st.error("No se puede dar de baja: primero deben caducarse sus planes activos.")
-                        else:
-                            (supabase.table("obras_sociales").update({
-                                "fecha_caducacion": datetime.now().isoformat(),
-                                "usuario_caducacion": usuario_id
-                            }).eq("id_obra_social", obra_sel["id_obra_social"])
-                              .eq("id_organizacion", org_id)
-                              .is_("fecha_caducacion", "null").execute())
-                            st.session_state.pop("os_obra_seleccionada", None)
-                            st.session_state["os_modo_nuevo"] = False
-                            notificar_y_refrescar("Obra social dada de baja.")
-                    except Exception as e:
-                        st.error(f"No se pudo dar de baja la obra social: {e}")
-
-    with tab_planes:
-        if not obras:
-            st.info("Primero tenés que crear una obra social.")
-        else:
-            etiquetas = {f'{o["nombre"]}  ·  {o.get("codigo") or "Sin código"}  ·  {o["id_obra_social"][:6]}': o
-                         for o in obras}
-            col_filtro, col_estado = st.columns([2, 1])
-            with col_filtro:
-                obra_plan_label = st.selectbox("Obra social", list(etiquetas.keys()),
-                                               key="planes_obra_filtro")
-            obra_plan = etiquetas[obra_plan_label]
-            planes = cargar_planes(obra_plan["id_obra_social"])
-            with col_estado:
-                st.metric("Planes activos", len(planes))
-
-            col_planes, col_plan_form = st.columns([1.05, 1.45], gap="large")
-            with col_planes:
-                st.subheader("Planes registrados")
-                if planes:
-                    df_planes = pd.DataFrame([{
-                        "Plan": p["nombre"], "Código": p.get("codigo") or "—",
-                        "Copago": (f'{p.get("moneda") or "ARS"} {p.get("importe_copago"):.2f}'
-                                   if p.get("tiene_copago") and p.get("importe_copago") is not None
-                                   else ("Sí · sin importe" if p.get("tiene_copago") else "No"))
-                    } for p in planes])
-                    st.dataframe(df_planes, use_container_width=True, hide_index=True,
-                                 height=min(340, 42 + 35 * len(df_planes)))
-                    opciones_plan = {f'{p["nombre"]}  ·  {p.get("codigo") or "Sin código"}  ·  {p["id_plan"][:6]}': p
-                                     for p in planes}
-                    plan_labels = list(opciones_plan.keys())
-                    plan_label = st.selectbox("Seleccionar plan", plan_labels,
-                                              key="os_plan_selector")
-                    plan_sel = opciones_plan[plan_label]
-                else:
-                    plan_sel = None
-                    st.info("Esta obra social todavía no tiene planes.")
-                if st.button("➕ Nuevo plan", use_container_width=True,
-                             type="primary", key="os_nuevo_plan"):
-                    st.session_state["os_plan_modo_nuevo"] = True
-
-            with col_plan_form:
-                es_nuevo_plan = st.session_state.get("os_plan_modo_nuevo", False) or plan_sel is None
-                st.subheader("Nuevo plan" if es_nuevo_plan else "Editar plan")
-                with st.form("form_plan_obra_social", clear_on_submit=False):
-                    clave_plan = "nuevo" if es_nuevo_plan else plan_sel["id_plan"]
-                    nombre_plan = st.text_input("Nombre del plan *", value="" if es_nuevo_plan else plan_sel["nombre"],
-                                                max_chars=120, key=f"os_plan_nombre_{clave_plan}")
-                    codigo_plan = st.text_input("Código", value="" if es_nuevo_plan else (plan_sel.get("codigo") or ""),
-                                                max_chars=20, key=f"os_plan_codigo_{clave_plan}")
-                    tiene_copago = st.checkbox("Tiene copago", value=False if es_nuevo_plan else bool(plan_sel.get("tiene_copago")),
-                                               key=f"os_plan_copago_{clave_plan}")
-                    cp1, cp2 = st.columns(2)
-                    with cp1:
-                        importe_copago = st.number_input("Importe copago", min_value=0.0, step=100.0,
-                            value=0.0 if es_nuevo_plan or plan_sel.get("importe_copago") is None else float(plan_sel["importe_copago"]),
-                            disabled=not tiene_copago, format="%.2f", key=f"os_plan_importe_{clave_plan}")
-                    with cp2:
-                        moneda_copago = st.text_input("Moneda", value="ARS" if es_nuevo_plan else (plan_sel.get("moneda") or "ARS"),
-                                                      max_chars=10, disabled=not tiene_copago,
-                                                      key=f"os_plan_moneda_{clave_plan}")
-                    guardar_plan = st.form_submit_button(
-                        "💾 Crear plan" if es_nuevo_plan else "💾 Guardar cambios",
-                        use_container_width=True, type="primary")
-
-                if guardar_plan:
-                    if not nombre_plan.strip():
-                        st.error("El nombre del plan es obligatorio.")
-                    elif tiene_copago and importe_copago <= 0:
-                        st.error("Indicá un importe de copago mayor que cero.")
-                    elif tiene_copago and not moneda_copago.strip():
-                        st.error("Indicá la moneda del copago.")
-                    else:
+            b_editar, b_planes, b_baja = st.columns(3)
+            with b_editar:
+                if st.button("✏️ Editar seleccionada", use_container_width=True, key="os_editar_v2"):
+                    st.session_state["os_accion"] = "editar"
+                    st.rerun()
+            with b_planes:
+                if st.button("📋 Administrar planes", type="primary", use_container_width=True, key="os_planes_v2"):
+                    st.session_state["os_id_planes"] = obra_sel["id_obra_social"]
+                    st.session_state["os_vista"] = "planes"
+                    st.session_state["os_plan_accion"] = "nuevo"
+                    st.rerun()
+            with b_baja:
+                with st.popover("🗑️ Dar de baja"):
+                    st.warning("Solo se puede dar de baja si no tiene planes activos.")
+                    if st.button("Confirmar baja", key="os_confirmar_baja_v2", use_container_width=True):
                         try:
-                            datos_plan = {
-                                "nombre": nombre_plan.strip(),
-                                "codigo": codigo_plan.strip() or None,
-                                "tiene_copago": tiene_copago,
-                                "importe_copago": importe_copago if tiene_copago else None,
-                                "moneda": moneda_copago.strip().upper() if tiene_copago else "ARS"
-                            }
-                            if es_nuevo_plan:
-                                datos_plan.update({"id_obra_social": obra_plan["id_obra_social"],
-                                                   "usuario_alta": usuario_id,
-                                                   "fecha_alta": datetime.now().isoformat()})
-                                supabase.table("planes_obra_social").insert(datos_plan).execute()
-                                st.session_state["os_plan_modo_nuevo"] = False
-                                notificar_y_refrescar("Plan creado correctamente.")
+                            if cargar_planes(obra_sel["id_obra_social"]):
+                                st.error("No se puede dar de baja: primero deben caducarse sus planes activos.")
                             else:
-                                (supabase.table("planes_obra_social").update(datos_plan)
-                                 .eq("id_plan", plan_sel["id_plan"])
-                                 .eq("id_obra_social", obra_plan["id_obra_social"])
-                                 .is_("fecha_caducacion", "null").execute())
-                                st.session_state["os_plan_modo_nuevo"] = False
-                                notificar_y_refrescar("Plan actualizado correctamente.")
-                        except Exception as e:
-                            st.error(f"No se pudo guardar el plan: {e}")
-
-                if not es_nuevo_plan and plan_sel:
-                    st.divider()
-                    st.markdown("**Baja lógica del plan**")
-                    confirmar_baja_plan = st.checkbox("Confirmo la baja de este plan",
-                        key=f'conf_baja_plan_{plan_sel["id_plan"]}')
-                    if st.button("🗑️ Dar de baja plan", disabled=not confirmar_baja_plan,
-                                 use_container_width=True, key="os_plan_baja"):
-                        try:
-                            asociaciones = (supabase.table("pacientes_obras_sociales")
-                                .select("id_plan").eq("id_plan", plan_sel["id_plan"])
-                                .is_("fecha_caducacion", "null").execute().data or [])
-                            if asociaciones:
-                                st.error("No se puede dar de baja: hay pacientes asociados a este plan. Revisá primero esas asociaciones.")
-                            else:
-                                (supabase.table("planes_obra_social").update({
+                                (supabase.table("obras_sociales").update({
                                     "fecha_caducacion": datetime.now().isoformat(),
                                     "usuario_caducacion": usuario_id
-                                }).eq("id_plan", plan_sel["id_plan"])
-                                  .eq("id_obra_social", obra_plan["id_obra_social"])
-                                  .is_("fecha_caducacion", "null").execute())
-                                st.session_state["os_plan_modo_nuevo"] = False
-                                notificar_y_refrescar("Plan dado de baja.")
+                                }).eq("id_obra_social", obra_sel["id_obra_social"])
+                                  .eq("id_organizacion", org_id).is_("fecha_caducacion", "null").execute())
+                                st.session_state.pop("os_seleccion_label", None)
+                                notificar_y_refrescar("Obra social dada de baja.")
                         except Exception as e:
-                            st.error(f"No se pudo dar de baja el plan: {e}")
+                            st.error(f"No se pudo dar de baja la obra social: {e}")
+        else:
+            obra_sel = None
+            st.info("No hay obras sociales que coincidan con la búsqueda.")
+
+        if st.session_state["os_accion"] in ("nueva", "editar"):
+            es_nueva = st.session_state["os_accion"] == "nueva"
+            if not es_nueva and not obra_sel:
+                st.warning("No hay una obra social seleccionada para editar.")
+            else:
+                st.divider()
+                st.subheader("Nueva obra social" if es_nueva else f'Editar: {obra_sel["nombre"]}')
+                clave_os = "nuevo" if es_nueva else obra_sel["id_obra_social"]
+                with st.form(f"form_obra_social_v2_{clave_os}"):
+                    nombre_os = st.text_input("Nombre *", value="" if es_nueva else obra_sel["nombre"], max_chars=120, key=f"os_nombre_v2_{clave_os}")
+                    codigo_os = st.text_input("Código", value="" if es_nueva else (obra_sel.get("codigo") or ""), max_chars=20, key=f"os_codigo_v2_{clave_os}")
+                    g1, g2 = st.columns(2)
+                    guardar_os = g1.form_submit_button("💾 Crear obra social" if es_nueva else "💾 Guardar cambios", type="primary", use_container_width=True)
+                    cancelar_os = g2.form_submit_button("Cancelar", use_container_width=True)
+                if cancelar_os:
+                    st.session_state["os_accion"] = "ver"
+                    st.rerun()
+                if guardar_os:
+                    if not nombre_os.strip():
+                        st.error("El nombre de la obra social es obligatorio.")
+                    else:
+                        try:
+                            datos_os = {"nombre": nombre_os.strip(), "codigo": codigo_os.strip() or None}
+                            if es_nueva:
+                                datos_os.update({"id_organizacion": org_id, "usuario_alta": usuario_id, "fecha_alta": datetime.now().isoformat()})
+                                supabase.table("obras_sociales").insert(datos_os).execute()
+                                st.session_state["os_accion"] = "ver"
+                                notificar_y_refrescar("Obra social creada correctamente.")
+                            else:
+                                (supabase.table("obras_sociales").update(datos_os)
+                                 .eq("id_obra_social", obra_sel["id_obra_social"]).eq("id_organizacion", org_id)
+                                 .is_("fecha_caducacion", "null").execute())
+                                st.session_state["os_accion"] = "ver"
+                                notificar_y_refrescar("Obra social actualizada correctamente.")
+                        except Exception as e:
+                            st.error(f"No se pudo guardar la obra social: {e}")
+
+    # ----------------------------------------------------
+    # PANTALLA 2: PLANES DE UNA OBRA SOCIAL
+    # ----------------------------------------------------
+    else:
+        id_obra_actual = st.session_state.get("os_id_planes")
+        obra_plan = next((o for o in obras if o["id_obra_social"] == id_obra_actual), None)
+        if not obra_plan:
+            st.warning("La obra social seleccionada ya no está disponible. Volvé al listado.")
+            if st.button("← Volver a obras sociales", key="os_volver_sin_obra"):
+                st.session_state["os_vista"] = "obras"
+                st.rerun()
+        else:
+            st.subheader(f'📋 Planes de {obra_plan["nombre"]}')
+            st.caption("Después de guardar un plan, permanecés acá para cargar otro. La obra social seleccionada se conserva.")
+            if st.button("← Volver a obras sociales", key="os_volver_planes"):
+                st.session_state["os_vista"] = "obras"
+                st.session_state["os_plan_accion"] = "ver"
+                st.rerun()
+
+            planes = cargar_planes(obra_plan["id_obra_social"])
+            st.metric("Planes activos", len(planes))
+            if planes:
+                opciones_plan = {f'{p["nombre"]}  ·  {p.get("codigo") or "Sin código"}  ·  {p["id_plan"][:6]}': p for p in planes}
+                plan_labels = list(opciones_plan.keys())
+                plan_label = st.selectbox("Plan seleccionado", plan_labels, key="os_plan_selector_v2")
+                plan_sel = opciones_plan[plan_label]
+                df_planes = pd.DataFrame([{
+                    "Plan": p["nombre"], "Código": p.get("codigo") or "—",
+                    "Copago": (f'{p.get("moneda") or "ARS"} {p.get("importe_copago"):.2f}' if p.get("tiene_copago") and p.get("importe_copago") is not None else ("Sí · sin importe" if p.get("tiene_copago") else "No"))
+                } for p in planes])
+                st.dataframe(df_planes, use_container_width=True, hide_index=True, height=min(300, 42 + 35 * len(df_planes)))
+                c_editar, c_nuevo, c_baja = st.columns(3)
+                with c_editar:
+                    if st.button("✏️ Editar plan", use_container_width=True, key="os_editar_plan_v2"):
+                        st.session_state["os_plan_accion"] = "editar"
+                        st.rerun()
+                with c_nuevo:
+                    if st.button("➕ Nuevo plan", type="primary", use_container_width=True, key="os_nuevo_plan_v2"):
+                        st.session_state["os_plan_accion"] = "nuevo"
+                        st.rerun()
+                with c_baja:
+                    with st.popover("🗑️ Dar de baja"):
+                        st.warning("No se puede dar de baja si hay pacientes asociados al plan.")
+                        if st.button("Confirmar baja", key="os_confirmar_baja_plan_v2", use_container_width=True):
+                            try:
+                                asociaciones = (supabase.table("pacientes_obras_sociales").select("id_plan")
+                                    .eq("id_plan", plan_sel["id_plan"]).is_("fecha_caducacion", "null").execute().data or [])
+                                if asociaciones:
+                                    st.error("No se puede dar de baja: hay pacientes asociados a este plan. Revisá primero esas asociaciones.")
+                                else:
+                                    (supabase.table("planes_obra_social").update({"fecha_caducacion": datetime.now().isoformat(), "usuario_caducacion": usuario_id})
+                                     .eq("id_plan", plan_sel["id_plan"]).eq("id_obra_social", obra_plan["id_obra_social"])
+                                     .is_("fecha_caducacion", "null").execute())
+                                    st.session_state["os_plan_accion"] = "nuevo"
+                                    notificar_y_refrescar("Plan dado de baja.")
+                            except Exception as e:
+                                st.error(f"No se pudo dar de baja el plan: {e}")
+            else:
+                plan_sel = None
+                st.info("Esta obra social todavía no tiene planes. Podés crear el primero.")
+                if st.button("➕ Crear primer plan", type="primary", key="os_primer_plan_v2"):
+                    st.session_state["os_plan_accion"] = "nuevo"
+                    st.rerun()
+
+            accion_plan = st.session_state.get("os_plan_accion", "nuevo")
+            if accion_plan in ("nuevo", "editar"):
+                es_nuevo_plan = accion_plan == "nuevo"
+                if not es_nuevo_plan and not plan_sel:
+                    st.warning("Seleccioná un plan para editarlo.")
+                else:
+                    st.divider()
+                    st.subheader("Nuevo plan" if es_nuevo_plan else f'Editar plan: {plan_sel["nombre"]}')
+                    clave_plan = "nuevo" if es_nuevo_plan else plan_sel["id_plan"]
+                    with st.form(f"form_plan_obra_social_v2_{clave_plan}"):
+                        nombre_plan = st.text_input("Nombre del plan *", value="" if es_nuevo_plan else plan_sel["nombre"], max_chars=120, key=f"os_plan_nombre_v2_{clave_plan}")
+                        codigo_plan = st.text_input("Código", value="" if es_nuevo_plan else (plan_sel.get("codigo") or ""), max_chars=20, key=f"os_plan_codigo_v2_{clave_plan}")
+                        tiene_copago = st.checkbox("Tiene copago", value=False if es_nuevo_plan else bool(plan_sel.get("tiene_copago")), key=f"os_plan_copago_v2_{clave_plan}")
+                        cp1, cp2 = st.columns(2)
+                        with cp1:
+                            importe_copago = st.number_input("Importe copago", min_value=0.0, step=100.0,
+                                value=0.0 if es_nuevo_plan or plan_sel.get("importe_copago") is None else float(plan_sel["importe_copago"]),
+                                disabled=not tiene_copago, format="%.2f", key=f"os_plan_importe_v2_{clave_plan}")
+                        with cp2:
+                            moneda_copago = st.text_input("Moneda", value="ARS" if es_nuevo_plan else (plan_sel.get("moneda") or "ARS"), max_chars=10, disabled=not tiene_copago, key=f"os_plan_moneda_v2_{clave_plan}")
+                        p1, p2 = st.columns(2)
+                        guardar_plan = p1.form_submit_button("💾 Crear plan" if es_nuevo_plan else "💾 Guardar cambios", type="primary", use_container_width=True)
+                        cancelar_plan = p2.form_submit_button("Cancelar", use_container_width=True)
+                    if cancelar_plan:
+                        st.session_state["os_plan_accion"] = "ver"
+                        st.rerun()
+                    if guardar_plan:
+                        if not nombre_plan.strip():
+                            st.error("El nombre del plan es obligatorio.")
+                        elif tiene_copago and importe_copago <= 0:
+                            st.error("Indicá un importe de copago mayor que cero.")
+                        elif tiene_copago and not moneda_copago.strip():
+                            st.error("Indicá la moneda del copago.")
+                        else:
+                            try:
+                                datos_plan = {"nombre": nombre_plan.strip(), "codigo": codigo_plan.strip() or None,
+                                    "tiene_copago": tiene_copago,
+                                    "importe_copago": importe_copago if tiene_copago else None,
+                                    "moneda": moneda_copago.strip().upper() if tiene_copago else "ARS"}
+                                if es_nuevo_plan:
+                                    datos_plan.update({"id_obra_social": obra_plan["id_obra_social"], "usuario_alta": usuario_id, "fecha_alta": datetime.now().isoformat()})
+                                    supabase.table("planes_obra_social").insert(datos_plan).execute()
+                                    # Permanecer en la misma obra social y dejar listo el formulario para otro plan.
+                                    st.session_state["os_plan_accion"] = "nuevo"
+                                    notificar_y_refrescar("Plan creado correctamente. Podés cargar otro plan.")
+                                else:
+                                    (supabase.table("planes_obra_social").update(datos_plan)
+                                     .eq("id_plan", plan_sel["id_plan"]).eq("id_obra_social", obra_plan["id_obra_social"])
+                                     .is_("fecha_caducacion", "null").execute())
+                                    st.session_state["os_plan_accion"] = "ver"
+                                    notificar_y_refrescar("Plan actualizado correctamente.")
+                            except Exception as e:
+                                st.error(f"No se pudo guardar el plan: {e}")
 
 # ============================================
 # DISPONIBILIDAD - VERSIÓN MEJORADA
