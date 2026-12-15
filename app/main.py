@@ -1249,10 +1249,15 @@ elif menu == "🏥 Obras Sociales":
                     st.divider()
                     st.subheader("Nuevo plan" if es_nuevo_plan else f'Editar plan: {plan_sel["nombre"]}')
                     clave_plan = "nuevo" if es_nuevo_plan else plan_sel["id_plan"]
+                    # Fuera del form: al cambiar el checkbox Streamlit debe rerun para habilitar los campos.
+                    tiene_copago = st.checkbox(
+                        "Tiene copago",
+                        value=False if es_nuevo_plan else bool(plan_sel.get("tiene_copago")),
+                        key=f"os_plan_copago_v2_{clave_plan}"
+                    )
                     with st.form(f"form_plan_obra_social_v2_{clave_plan}"):
                         nombre_plan = st.text_input("Nombre del plan *", value="" if es_nuevo_plan else plan_sel["nombre"], max_chars=120, key=f"os_plan_nombre_v2_{clave_plan}")
                         codigo_plan = st.text_input("Código", value="" if es_nuevo_plan else (plan_sel.get("codigo") or ""), max_chars=20, key=f"os_plan_codigo_v2_{clave_plan}")
-                        tiene_copago = st.checkbox("Tiene copago", value=False if es_nuevo_plan else bool(plan_sel.get("tiene_copago")), key=f"os_plan_copago_v2_{clave_plan}")
                         cp1, cp2 = st.columns(2)
                         with cp1:
                             importe_copago = st.number_input("Importe copago", min_value=0.0, step=100.0,
