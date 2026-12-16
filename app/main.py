@@ -1010,7 +1010,111 @@ elif menu == "📆 Turnos":
 # ============================================
 elif menu == "💰 Pagos":
     st.title("💰 Gestión de Pagos")
-    st.info("🔧 Módulo en desarrollo - Próximamente")
+    st.caption("Registro y consulta de cobros. En esta etapa, registrar un pago no lo imputa a sesiones ni modifica saldos.")
+
+    contexto_actual = get_contexto_usuario()
+    if (not contexto_actual or contexto_actual["rol"] != "profesional"
+            or not contexto_actual.get("id_profesional")):
+        st.error("No se pudo validar el profesional de la sesión.")
+        st.stop()
+
+    org_id = contexto_actual["id_organizacion"]
+    profesional_id = contexto_actual["id_profesional"]
+    usuario_id = contexto_actual["id_usuario"]
+
+    try:
+        pacientes_pago = (
+            supabase.table("pacientes")
+            .select("id_paciente, nombre, apellido, nro_documento")
+            .eq("id_organizacion", org_id)
+            .eq("id_profesional", profesional_id)
+            .is_("fecha_caducacion", "null")
+            .order("apellido")
+            .order("nombre")
+            .execute().data or []
+        )
+    except Exception as e:
+        st.error(f"No se pudieron cargar los pacientes: {e}")
+        st.stop()
+
+    tab_registrar, tab_consultar = st.tabs(["➕ Registrar cobro", "📋 Consultar cobros"])
+
+    with tab_registrar:
+        st.subheader("Nuevo cobro")
+        if not pacientes_pago:
+            st.info("Todavía no hay pacientes activos asignados a este profesional.")
+        else:
+            opciones_pacientes = {
+                f'{p["apellido"]}, {p["nombre"]} · DNI {p.get("nro_documento") or "s/d"}': p
+                for p in pacientes_pago
+            }
+            with st.form("form_registrar_pago_v1"):
+                paciente_label = st.selectbox("Paciente", list(opciones_pacientes.keys()))
+                col_fecha, col_importe, col_moneda = st.columns([1, 1, 0.8])
+                with col_fecha:
+                    fecha_pago = st.date_input("Fecha del cobro", value=date.today())
+                with col_importe:
+                    importe_pago = st.number_input("Importe", min_value=0.01, value=1000.0, step=500.0, format="%.2f")
+                with col_moneda:
+                    moneda_pago = st.selectbox("Moneda", ["ARS", "USD"])
+                forma_pago = st.selectbox(
+                    "Medio de pago",
+                    ["Efectivo", "Transferencia", "Débito", "Crédito", "Mercado Pago", "Otro"]
+                )
+                observaciones_pago = st.text_area("Observaciones (opcional)", max_chars=1000)
+                confirmar_pago = st.form_submit_button("Guardar cobro", type="primary", use_container_width=True)
+
+            if confirmar_pago:
+                paciente_sel = opciones_pacientes[paciente_label]
+                try:
+                    datos_pago = {
+                        "id_organizacion": org_id,
+                        "id_paciente": paciente_sel["id_paciente"],
+                        "id_profesional": profesional_id,
+                        "fecha_pago": fecha_pago.isoformat(),
+                        "importe": float(importe_pago),
+                        "moneda": moneda_pago,
+                        "forma_pago": forma_pago,
+                        "observaciones": observaciones_pago.strip() or None,
+                        "usuario_alta": usuario_id
+                    }
+                    supabase.table("pagos").insert(datos_pago).execute()
+                    notificar_y_refrescar("Cobro registrado correctamente.")
+                except Exception as e:
+                    st.error(f"No se pudo registrar el cobro: {e}")
+
+    with tab_consultar:
+        st.subheader("Cobros registrados")
+        try:
+            pagos_registrados = (
+                supabase.table("pagos")
+                .select("id_pago, id_paciente, fecha_pago, importe, moneda, forma_pago, observaciones, fecha_alta")
+                .eq("id_organizacion", org_id)
+                .eq("id_profesional", profesional_id)
+                .is_("fecha_caducacion", "null")
+                .order("fecha_pago", desc=True)
+                .order("fecha_alta", desc=True)
+                .execute().data or []
+            )
+            pacientes_por_id = {p["id_paciente"]: p for p in pacientes_pago}
+            if pagos_registrados:
+                filas_pagos = []
+                for pago in pagos_registrados:
+                    paciente = pacientes_por_id.get(pago.get("id_paciente"), {})
+                    filas_pagos.append({
+                        "Fecha": pago.get("fecha_pago"),
+                        "Paciente": f'{paciente.get("apellido", "Paciente")}, {paciente.get("nombre", "")}'.strip(", "),
+                        "Importe": pago.get("importe"),
+                        "Moneda": pago.get("moneda") or "ARS",
+                        "Medio": pago.get("forma_pago") or "—",
+                        "Observaciones": pago.get("observaciones") or "—"
+                    })
+                st.dataframe(pd.DataFrame(filas_pagos), use_container_width=True, hide_index=True)
+                st.caption(f"{len(pagos_registrados)} cobro(s) registrado(s). Los importes son cobros recibidos, no necesariamente sesiones canceladas.")
+            else:
+                st.info("Todavía no hay cobros registrados.")
+        except Exception as e:
+            st.error(f"No se pudieron consultar los cobros: {e}")
 
 # ============================================
 # OBRAS SOCIALES Y PLANES
