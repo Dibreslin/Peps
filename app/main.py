@@ -910,7 +910,7 @@ elif menu == "📆 Turnos":
                     turno_actual = turno_seleccionado_df.iloc[0]
                     estado_actual = turno_actual["estado"]
 
-                    col_accion1, col_accion2 = st.columns(2)
+                    col_accion1, col_accion2, col_accion3 = st.columns(3)
 
                     with col_accion1:
                         st.markdown("**Asignar paciente**")
@@ -992,6 +992,42 @@ elif menu == "📆 Turnos":
                         else:
                             st.info(
                                 "La cancelación transaccional está habilitada únicamente "
+                                "para turnos en estado programado."
+                            )
+
+                    with col_accion3:
+                        st.markdown("**Registrar prestación**")
+                        if estado_actual == "programado":
+                            st.caption(
+                                "Confirma que la sesión se realizó. No registra ni imputa un cobro."
+                            )
+                            if st.button(
+                                "Registrar sesión realizada",
+                                type="primary",
+                                key="turnos_btn_registrar_sesion"
+                            ):
+                                try:
+                                    with st.spinner("Registrando sesión realizada..."):
+                                        resultado_sesion = supabase.rpc(
+                                            "peps_registrar_sesion_realizada",
+                                            {"p_id_turno": str(turno_elegido["id"])}
+                                        ).execute()
+                                    if resultado_sesion.data:
+                                        notificar_y_refrescar(
+                                            "Sesión registrada como realizada correctamente."
+                                        )
+                                    else:
+                                        st.error(
+                                            "Supabase no confirmó el registro de la sesión. "
+                                            "Actualizá la agenda y verificá el estado."
+                                        )
+                                except Exception as e:
+                                    st.error(
+                                        f"No se pudo registrar la sesión realizada: {str(e)}"
+                                    )
+                        else:
+                            st.info(
+                                "El registro de sesión realizada solo está habilitado "
                                 "para turnos en estado programado."
                             )
 
