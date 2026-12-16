@@ -1252,7 +1252,29 @@ elif menu == "🏥 Obras Sociales":
                                     
                                     st.write("OBRA SOCIAL VISIBLE POR RLS")
                                     st.write(obra_visible.data)
-
+                                    org_actual = str(
+                                        supabase.rpc("peps_current_org_id").execute().data
+                                    )
+                                    
+                                    prueba_check = (
+                                        supabase.table("obras_sociales")
+                                        .select("id_obra_social, id_organizacion, fecha_caducacion")
+                                        .eq("id_obra_social", str(obra_plan["id_obra_social"]))
+                                        .eq("id_organizacion", org_actual)
+                                        .is_("fecha_caducacion", "null")
+                                        .execute()
+                                    )
+                                    
+                                    st.write("VERIFICACIÓN FINAL DEL WITH CHECK")
+                                    st.write({
+                                        "id_plan": str(plan_sel["id_plan"]),
+                                        "id_obra_social": str(obra_plan["id_obra_social"]),
+                                        "organizacion_rls": org_actual,
+                                        "usuario_caducacion": str(usuario_id),
+                                        "obra_social_cumple_with_check": len(prueba_check.data) == 1,
+                                        "resultado_consulta": prueba_check.data
+                                    })
+                                    
                                     (supabase.table("planes_obra_social").update({"fecha_caducacion": datetime.now().isoformat(), "usuario_caducacion": usuario_id})
                                      .eq("id_plan", plan_sel["id_plan"]).eq("id_obra_social", obra_plan["id_obra_social"])
                                      .is_("fecha_caducacion", "null").execute())
