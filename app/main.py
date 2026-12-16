@@ -1221,65 +1221,18 @@ elif menu == "🏥 Obras Sociales":
                         st.warning("No se puede dar de baja si hay pacientes asociados al plan.")
                         if st.button("Confirmar baja", key="os_confirmar_baja_plan_v2", use_container_width=True):
                             try:
-                                asociaciones = (supabase.table("pacientes_obras_sociales").select("id_plan")
-                                    .eq("id_plan", plan_sel["id_plan"]).is_("fecha_caducacion", "null").execute().data or [])
-                                if asociaciones:
-                                    st.error("No se puede dar de baja: hay pacientes asociados a este plan. Revisá primero esas asociaciones.")
-                                else:
-                                    # Diagnóstico temporal: comparar organización de la app
-                                    # con la que reconoce PostgreSQL mediante RLS.
-                                    contexto_debug = get_contexto_usuario() or {}
-                                    diagnostico_rls = {
-                                        "organizacion_app": str(contexto_debug.get("id_organizacion")),
-                                        "plan": plan_sel.get("nombre"),
-                                        "id_plan": str(plan_sel.get("id_plan")),
-                                        "id_obra_social_plan": str(obra_plan.get("id_obra_social")),
-                                    }
-                                    try:
-                                        org_rls = supabase.rpc("peps_current_org_id").execute()
-                                        diagnostico_rls["organizacion_rls"] = str(org_rls.data)
-                                    except Exception as error_rpc:
-                                        diagnostico_rls["error_rpc"] = str(error_rpc)
-                                    st.write("DIAGNÓSTICO RLS (temporal)")
-                                    st.write(diagnostico_rls)
-                                    
-                                    obra_visible = (
-                                        supabase.table("obras_sociales")
-                                        .select("id_obra_social, nombre, id_organizacion, fecha_caducacion")
-                                        .eq("id_obra_social", str(obra_plan["id_obra_social"]))
-                                        .execute()
-                                    )
-                                    
-                                    st.write("OBRA SOCIAL VISIBLE POR RLS")
-                                    st.write(obra_visible.data)
-                                    org_actual = str(
-                                        supabase.rpc("peps_current_org_id").execute().data
-                                    )
-                                    
-                                    prueba_check = (
-                                        supabase.table("obras_sociales")
-                                        .select("id_obra_social, id_organizacion, fecha_caducacion")
-                                        .eq("id_obra_social", str(obra_plan["id_obra_social"]))
-                                        .eq("id_organizacion", org_actual)
-                                        .is_("fecha_caducacion", "null")
-                                        .execute()
-                                    )
-                                    
-                                    st.write("VERIFICACIÓN FINAL DEL WITH CHECK")
-                                    st.write({
-                                        "id_plan": str(plan_sel["id_plan"]),
-                                        "id_obra_social": str(obra_plan["id_obra_social"]),
-                                        "organizacion_rls": org_actual,
-                                        "usuario_caducacion": str(usuario_id),
-                                        "obra_social_cumple_with_check": len(prueba_check.data) == 1,
-                                        "resultado_consulta": prueba_check.data
-                                    })
-                                    
-                                    (supabase.table("planes_obra_social").update({"fecha_caducacion": datetime.now().isoformat(), "usuario_caducacion": usuario_id})
-                                     .eq("id_plan", plan_sel["id_plan"]).eq("id_obra_social", obra_plan["id_obra_social"])
-                                     .is_("fecha_caducacion", "null").execute())
+                                resultado_baja = supabase.rpc(
+                                    "peps_profesional_dar_baja_plan",
+                                    {
+                                        "p_id_plan": str(plan_sel["id_plan"]),
+                                        "p_id_obra_social": str(obra_plan["id_obra_social"]),
+                                    },
+                                ).execute()
+                                if resultado_baja.data is True:
                                     st.session_state["os_plan_accion"] = "nuevo"
                                     notificar_y_refrescar("Plan dado de baja.")
+                                else:
+                                    st.error("Supabase no confirmó la baja del plan.")
                             except Exception as e:
                                 st.error(f"No se pudo dar de baja el plan: {e}")
             else:
