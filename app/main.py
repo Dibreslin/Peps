@@ -1226,6 +1226,23 @@ elif menu == "🏥 Obras Sociales":
                                 if asociaciones:
                                     st.error("No se puede dar de baja: hay pacientes asociados a este plan. Revisá primero esas asociaciones.")
                                 else:
+                                    # Diagnóstico temporal: comparar organización de la app
+                                    # con la que reconoce PostgreSQL mediante RLS.
+                                    contexto_debug = get_contexto_usuario() or {}
+                                    diagnostico_rls = {
+                                        "organizacion_app": str(contexto_debug.get("id_organizacion")),
+                                        "plan": plan_sel.get("nombre"),
+                                        "id_plan": str(plan_sel.get("id_plan")),
+                                        "id_obra_social_plan": str(obra_plan.get("id_obra_social")),
+                                    }
+                                    try:
+                                        org_rls = supabase.rpc("peps_current_org_id").execute()
+                                        diagnostico_rls["organizacion_rls"] = str(org_rls.data)
+                                    except Exception as error_rpc:
+                                        diagnostico_rls["error_rpc"] = str(error_rpc)
+                                    st.write("DIAGNÓSTICO RLS (temporal)")
+                                    st.write(diagnostico_rls)
+
                                     (supabase.table("planes_obra_social").update({"fecha_caducacion": datetime.now().isoformat(), "usuario_caducacion": usuario_id})
                                      .eq("id_plan", plan_sel["id_plan"]).eq("id_obra_social", obra_plan["id_obra_social"])
                                      .is_("fecha_caducacion", "null").execute())
