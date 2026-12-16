@@ -1242,6 +1242,16 @@ elif menu == "🏥 Obras Sociales":
                                         diagnostico_rls["error_rpc"] = str(error_rpc)
                                     st.write("DIAGNÓSTICO RLS (temporal)")
                                     st.write(diagnostico_rls)
+                                    
+                                    obra_visible = (
+                                        supabase.table("obras_sociales")
+                                        .select("id_obra_social, nombre, id_organizacion, fecha_caducacion")
+                                        .eq("id_obra_social", str(obra_plan["id_obra_social"]))
+                                        .execute()
+                                    )
+                                    
+                                    st.write("OBRA SOCIAL VISIBLE POR RLS")
+                                    st.write(obra_visible.data)
 
                                     (supabase.table("planes_obra_social").update({"fecha_caducacion": datetime.now().isoformat(), "usuario_caducacion": usuario_id})
                                      .eq("id_plan", plan_sel["id_plan"]).eq("id_obra_social", obra_plan["id_obra_social"])
