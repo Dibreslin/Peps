@@ -596,6 +596,7 @@ if contexto["rol"] == "profesional":
         "👤 Pacientes",
         "📆 Turnos",
         "💰 Pagos",
+        "💲 Tarifas",
         "🏥 Obras Sociales",
         "⏰ Disponibilidad"
     ]
@@ -1151,6 +1152,92 @@ elif menu == "💰 Pagos":
                 st.info("Todavía no hay cobros registrados.")
         except Exception as e:
             st.error(f"No se pudieron consultar los cobros: {e}")
+
+# ============================================
+# TARIFAS PARTICULARES
+# ============================================
+elif menu == "💲 Tarifas":
+    st.title("💲 Tarifas particulares")
+    st.caption("Tarifas propias del profesional. Los copagos de obras sociales se administran por separado en Planes.")
+
+    contexto_actual = get_contexto_usuario()
+    if (not contexto_actual or contexto_actual["rol"] != "profesional"
+            or not contexto_actual.get("id_profesional")
+            or not contexto_actual.get("id_organizacion")):
+        st.error("No se pudo validar el profesional de la sesión.")
+        st.stop()
+
+    org_id = contexto_actual["id_organizacion"]
+    profesional_id = contexto_actual["id_profesional"]
+
+    try:
+        tarifas = (
+            supabase.table("precios")
+            .select("id_precio, importe, moneda, fecha_desde, fecha_hasta, fecha_alta")
+            .eq("id_organizacion", org_id)
+            .eq("id_profesional", profesional_id)
+            .is_("id_espacio", "null")
+            .is_("fecha_caducacion", "null")
+            .order("fecha_desde", desc=True)
+            .execute().data or []
+        )
+    except Exception as e:
+        st.error(f"No se pudieron consultar las tarifas: {e}")
+        st.stop()
+
+    tarifa_actual = next((t for t in tarifas
+                          if t.get("fecha_desde") and t.get("fecha_desde") <= date.today().isoformat()
+                          and (not t.get("fecha_hasta") or t.get("fecha_hasta") >= date.today().isoformat())), None)
+    if tarifa_actual:
+        st.metric("Tarifa vigente", f'{tarifa_actual.get("moneda") or "ARS"} {float(tarifa_actual["importe"]):,.2f}')
+        st.caption(f'Vigente desde {tarifa_actual.get("fecha_desde")}')
+    else:
+        st.info("No hay una tarifa vigente para hoy. Podés registrar una nueva.")
+
+    with st.expander("➕ Registrar nueva tarifa", expanded=not bool(tarifa_actual)):
+        st.warning("Al guardar, la tarifa anterior abierta se cerrará el día previo a la nueva vigencia. No se permiten cambios retroactivos.")
+        with st.form("form_registrar_tarifa_v1"):
+            col_importe, col_moneda, col_fecha = st.columns([1, 0.7, 1])
+            with col_importe:
+                importe_tarifa = st.number_input("Importe", min_value=0.01, value=10000.0, step=500.0, format="%.2f")
+            with col_moneda:
+                moneda_tarifa = st.selectbox("Moneda", ["ARS", "USD"])
+            with col_fecha:
+                fecha_desde_tarifa = st.date_input("Vigencia desde", value=date.today())
+            confirmar_tarifa = st.form_submit_button("Guardar tarifa", type="primary", use_container_width=True)
+
+        if confirmar_tarifa:
+            try:
+                respuesta_tarifa = supabase.rpc(
+                    "peps_registrar_tarifa",
+                    {
+                        "p_importe": float(importe_tarifa),
+                        "p_moneda": moneda_tarifa,
+                        "p_fecha_desde": fecha_desde_tarifa.isoformat()
+                    }
+                ).execute()
+                if respuesta_tarifa.data:
+                    notificar_y_refrescar("Tarifa registrada correctamente.")
+                else:
+                    st.error("La función no devolvió el identificador de la tarifa. Verificá el registro antes de reintentar.")
+            except Exception as e:
+                st.error(f"No se pudo registrar la tarifa: {e}")
+
+    st.subheader("Historial de tarifas")
+    if tarifas:
+        filas_tarifas = []
+        for tarifa in tarifas:
+            filas_tarifas.append({
+                "Desde": tarifa.get("fecha_desde") or "—",
+                "Hasta": tarifa.get("fecha_hasta") or "Vigente / abierta",
+                "Importe": float(tarifa.get("importe") or 0),
+                "Moneda": tarifa.get("moneda") or "ARS",
+                "Alta": (tarifa.get("fecha_alta") or "—")[:10]
+            })
+        st.dataframe(pd.DataFrame(filas_tarifas), use_container_width=True, hide_index=True)
+        st.caption("El historial es de solo consulta. Las tarifas anteriores se conservan para mantener trazabilidad.")
+    else:
+        st.info("Todavía no hay tarifas registradas para este profesional.")
 
 # ============================================
 # OBRAS SOCIALES Y PLANES
