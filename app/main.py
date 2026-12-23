@@ -1095,7 +1095,7 @@ elif menu == "📆 Turnos":
 # ============================================
 elif menu == "💰 Pagos":
     st.title("💰 Gestión de Pagos")
-    st.caption("Registro y consulta de cobros. En esta etapa, registrar un pago no lo imputa a sesiones ni modifica saldos.")
+    st.caption("Cuenta corriente por paciente: cobros recibidos, sesiones pendientes, imputaciones y crédito disponible.")
 
     contexto_actual = get_contexto_usuario()
     if (not contexto_actual or contexto_actual["rol"] != "profesional"
@@ -1114,18 +1114,52 @@ elif menu == "💰 Pagos":
             .eq("id_organizacion", org_id)
             .eq("id_profesional", profesional_id)
             .is_("fecha_caducacion", "null")
-            .order("apellido")
-            .order("nombre")
+            .order("apellido").order("nombre")
+            .execute().data or []
+        )
+        pagos_registrados = (
+            supabase.table("pagos")
+            .select("id_pago, id_paciente, fecha_pago, importe, moneda, forma_pago, observaciones, fecha_alta")
+            .eq("id_organizacion", org_id)
+            .eq("id_profesional", profesional_id)
+            .is_("fecha_caducacion", "null")
+            .order("fecha_pago", desc=True).order("fecha_alta", desc=True)
+            .execute().data or []
+        )
+        sesiones_realizadas = (
+            supabase.table("sesiones")
+            .select("id_sesion, id_paciente, fecha, hora_inicio, importe_previsto, moneda_prevista, estado")
+            .eq("id_profesional", profesional_id)
+            .eq("estado", "realizada")
+            .is_("fecha_caducacion", "null")
+            .order("fecha", desc=True)
+            .execute().data or []
+        )
+        imputaciones = (
+            supabase.table("pagos_imputaciones")
+            .select("id_imputacion, id_pago, id_sesion, id_paciente, importe, fecha_imputacion")
+            .eq("id_organizacion", org_id)
+            .eq("id_profesional", profesional_id)
+            .is_("fecha_caducacion", "null")
             .execute().data or []
         )
     except Exception as e:
-        st.error(f"No se pudieron cargar los pacientes: {e}")
+        st.error(f"No se pudieron cargar los datos de cuenta corriente: {e}")
         st.stop()
 
-    tab_registrar, tab_consultar = st.tabs(["➕ Registrar cobro", "📋 Consultar cobros"])
+    pacientes_por_id = {p["id_paciente"]: p for p in pacientes_pago}
+    imputado_por_pago = {}
+    imputado_por_sesion = {}
+    for imp in imputaciones:
+        imputado_por_pago[imp["id_pago"]] = imputado_por_pago.get(imp["id_pago"], 0) + float(imp["importe"])
+        imputado_por_sesion[imp["id_sesion"]] = imputado_por_sesion.get(imp["id_sesion"], 0) + float(imp["importe"])
+
+    tab_registrar, tab_cuenta, tab_imputar, tab_cobros = st.tabs([
+        "➕ Registrar cobro", "📒 Cuenta corriente", "🔗 Imputar cobro", "📋 Historial de cobros"
+    ])
 
     with tab_registrar:
-        st.subheader("Nuevo cobro")
+        st.subheader("Nuevo cobro recibido")
         if not pacientes_pago:
             st.info("Todavía no hay pacientes activos asignados a este profesional.")
         else:
@@ -1133,7 +1167,7 @@ elif menu == "💰 Pagos":
                 f'{p["apellido"]}, {p["nombre"]} · DNI {p.get("nro_documento") or "s/d"}': p
                 for p in pacientes_pago
             }
-            with st.form("form_registrar_pago_v1"):
+            with st.form("form_registrar_pago_v2"):
                 paciente_label = st.selectbox("Paciente", list(opciones_pacientes.keys()))
                 col_fecha, col_importe, col_moneda = st.columns([1, 1, 0.8])
                 with col_fecha:
@@ -1142,13 +1176,9 @@ elif menu == "💰 Pagos":
                     importe_pago = st.number_input("Importe", min_value=0.01, value=1000.0, step=500.0, format="%.2f")
                 with col_moneda:
                     moneda_pago = st.selectbox("Moneda", ["ARS", "USD"])
-                forma_pago = st.selectbox(
-                    "Medio de pago",
-                    ["Efectivo", "Transferencia", "Débito", "Crédito", "Mercado Pago", "Otro"]
-                )
+                forma_pago = st.selectbox("Medio de pago", ["Efectivo", "Transferencia", "Débito", "Crédito", "Mercado Pago", "Otro"])
                 observaciones_pago = st.text_area("Observaciones (opcional)", max_chars=1000)
                 confirmar_pago = st.form_submit_button("Guardar cobro", type="primary", use_container_width=True)
-
             if confirmar_pago:
                 paciente_sel = opciones_pacientes[paciente_label]
                 try:
@@ -1164,42 +1194,149 @@ elif menu == "💰 Pagos":
                         "usuario_alta": usuario_id
                     }
                     supabase.table("pagos").insert(datos_pago).execute()
-                    notificar_y_refrescar("Cobro registrado correctamente.")
+                    notificar_y_refrescar("Cobro registrado correctamente. El importe queda como crédito hasta imputarlo a una sesión.")
                 except Exception as e:
                     st.error(f"No se pudo registrar el cobro: {e}")
 
-    with tab_consultar:
-        st.subheader("Cobros registrados")
-        try:
-            pagos_registrados = (
-                supabase.table("pagos")
-                .select("id_pago, id_paciente, fecha_pago, importe, moneda, forma_pago, observaciones, fecha_alta")
-                .eq("id_organizacion", org_id)
-                .eq("id_profesional", profesional_id)
-                .is_("fecha_caducacion", "null")
-                .order("fecha_pago", desc=True)
-                .order("fecha_alta", desc=True)
-                .execute().data or []
-            )
-            pacientes_por_id = {p["id_paciente"]: p for p in pacientes_pago}
-            if pagos_registrados:
-                filas_pagos = []
-                for pago in pagos_registrados:
-                    paciente = pacientes_por_id.get(pago.get("id_paciente"), {})
-                    filas_pagos.append({
-                        "Fecha": pago.get("fecha_pago"),
-                        "Paciente": f'{paciente.get("apellido", "Paciente")}, {paciente.get("nombre", "")}'.strip(", "),
-                        "Importe": pago.get("importe"),
-                        "Moneda": pago.get("moneda") or "ARS",
-                        "Medio": pago.get("forma_pago") or "—",
-                        "Observaciones": pago.get("observaciones") or "—"
-                    })
-                st.dataframe(pd.DataFrame(filas_pagos), use_container_width=True, hide_index=True)
-                st.caption(f"{len(pagos_registrados)} cobro(s) registrado(s). Los importes son cobros recibidos, no necesariamente sesiones canceladas.")
+    with tab_cuenta:
+        st.subheader("Estado de cuenta por paciente")
+        if not pacientes_pago:
+            st.info("No hay pacientes activos.")
+        else:
+            opciones_cuenta = {f'{p["apellido"]}, {p["nombre"]}': p["id_paciente"] for p in pacientes_pago}
+            paciente_cuenta_label = st.selectbox("Paciente", list(opciones_cuenta.keys()), key="cuenta_paciente")
+            paciente_cuenta_id = opciones_cuenta[paciente_cuenta_label]
+            sesiones_p = [x for x in sesiones_realizadas if x.get("id_paciente") == paciente_cuenta_id]
+            pagos_p = [x for x in pagos_registrados if x.get("id_paciente") == paciente_cuenta_id]
+            moneda_totales = {}
+            for pago in pagos_p:
+                moneda = pago.get("moneda") or "ARS"
+                moneda_totales.setdefault(moneda, {"recibido": 0.0, "imputado": 0.0})
+                moneda_totales[moneda]["recibido"] += float(pago["importe"])
+                moneda_totales[moneda]["imputado"] += imputado_por_pago.get(pago["id_pago"], 0.0)
+            for sesion in sesiones_p:
+                moneda = sesion.get("moneda_prevista") or "ARS"
+                moneda_totales.setdefault(moneda, {"recibido": 0.0, "imputado": 0.0, "deuda": 0.0})
+                moneda_totales[moneda].setdefault("deuda", 0.0)
+                if sesion.get("importe_previsto") is not None:
+                    moneda_totales[moneda]["deuda"] += max(0.0, float(sesion["importe_previsto"]) - imputado_por_sesion.get(sesion["id_sesion"], 0.0))
+            if moneda_totales:
+                cols = st.columns(len(moneda_totales))
+                for col, (moneda, tot) in zip(cols, sorted(moneda_totales.items())):
+                    with col:
+                        st.metric(f"Cobrado ({moneda})", f'{tot["recibido"]:,.2f}')
+                        st.metric(f'Crédito sin aplicar ({moneda})', f'{tot["recibido"] - tot["imputado"]:,.2f}')
+                        st.metric(f'Deuda de sesiones ({moneda})', f'{tot.get("deuda", 0.0):,.2f}')
+            filas_cta = []
+            for sesion in sesiones_p:
+                previsto = sesion.get("importe_previsto")
+                aplicado = imputado_por_sesion.get(sesion["id_sesion"], 0.0)
+                filas_cta.append({
+                    "Fecha": sesion.get("fecha"),
+                    "Hora": str(sesion.get("hora_inicio") or "")[:5],
+                    "Concepto": "Sesión realizada",
+                    "Previsto": previsto,
+                    "Imputado": aplicado,
+                    "Pendiente": max(0.0, float(previsto) - aplicado) if previsto is not None else None,
+                    "Moneda": sesion.get("moneda_prevista") or "ARS",
+                    "Estado": "Sin tarifa histórica" if previsto is None else ("Pagada" if aplicado >= float(previsto) else ("Parcial" if aplicado > 0 else "Pendiente"))
+                })
+            if filas_cta:
+                st.dataframe(pd.DataFrame(filas_cta), use_container_width=True, hide_index=True)
             else:
-                st.info("Todavía no hay cobros registrados.")
-        except Exception as e:
-            st.error(f"No se pudieron consultar los cobros: {e}")
+                st.info("Este paciente todavía no tiene sesiones realizadas.")
+            if any(x.get("importe_previsto") is None for x in sesiones_p):
+                st.warning("Hay sesiones históricas sin importe previsto. No se les asigna deuda ni se imputan automáticamente.")
+
+    with tab_imputar:
+        st.subheader("Aplicar un cobro a una sesión")
+        pagos_con_saldo = []
+        for pago in pagos_registrados:
+            saldo = float(pago["importe"]) - imputado_por_pago.get(pago["id_pago"], 0.0)
+            if saldo > 0.009:
+                paciente = pacientes_por_id.get(pago.get("id_paciente"), {})
+                pagos_con_saldo.append((pago, saldo, paciente))
+        sesiones_con_deuda = []
+        for sesion in sesiones_realizadas:
+            if sesion.get("importe_previsto") is None:
+                continue
+            pendiente = float(sesion["importe_previsto"]) - imputado_por_sesion.get(sesion["id_sesion"], 0.0)
+            if pendiente > 0.009:
+                paciente = pacientes_por_id.get(sesion.get("id_paciente"), {})
+                sesiones_con_deuda.append((sesion, pendiente, paciente))
+        if not pagos_con_saldo:
+            st.info("No hay cobros con crédito disponible para imputar.")
+        elif not sesiones_con_deuda:
+            st.info("No hay sesiones realizadas con deuda imputable. Los cobros disponibles permanecen como crédito.")
+        else:
+            pago_opciones = {}
+            for pago, saldo, paciente in pagos_con_saldo:
+                if (pago.get("moneda") or "ARS") != "ARS" and not any(
+                    s.get("id_paciente") == pago.get("id_paciente") and (s.get("moneda_prevista") or "ARS") == (pago.get("moneda") or "ARS")
+                    for s, _, _ in sesiones_con_deuda
+                ):
+                    continue
+                label = f'{paciente.get("apellido", "Paciente")}, {paciente.get("nombre", "")} · {pago.get("fecha_pago")} · {(pago.get("moneda") or "ARS")} {saldo:,.2f}'
+                pago_opciones[label] = (pago, saldo)
+            if not pago_opciones:
+                st.info("No hay pagos que coincidan en paciente y moneda con las sesiones pendientes.")
+            else:
+                with st.form("form_imputar_pago_v1"):
+                    pago_label = st.selectbox("Cobro disponible", list(pago_opciones.keys()))
+                    pago_sel, saldo_pago = pago_opciones[pago_label]
+                    sesiones_candidatas = [
+                        (s, pend, pac) for s, pend, pac in sesiones_con_deuda
+                        if s.get("id_paciente") == pago_sel.get("id_paciente")
+                        and (s.get("moneda_prevista") or "ARS") == (pago_sel.get("moneda") or "ARS")
+                    ]
+                    sesion_opciones = {
+                        f'{s.get("fecha")} {str(s.get("hora_inicio") or "")[:5]} · Pendiente {(s.get("moneda_prevista") or "ARS")} {pend:,.2f}': (s, pend)
+                        for s, pend, _ in sesiones_candidatas
+                    }
+                    if sesion_opciones:
+                        sesion_label = st.selectbox("Sesión a cancelar", list(sesion_opciones.keys()))
+                        sesion_sel, pendiente_sesion = sesion_opciones[sesion_label]
+                        importe_a_imputar = st.number_input(
+                            "Importe a imputar", min_value=0.01,
+                            max_value=float(min(saldo_pago, pendiente_sesion)),
+                            value=float(min(saldo_pago, pendiente_sesion)), step=100.0, format="%.2f"
+                        )
+                        confirmar_imputacion = st.form_submit_button("Confirmar imputación", type="primary", use_container_width=True)
+                    else:
+                        confirmar_imputacion = False
+                        st.info("El cobro elegido no tiene sesiones pendientes compatibles.")
+                if confirmar_imputacion:
+                    try:
+                        supabase.rpc("peps_imputar_pago", {
+                            "p_id_pago": pago_sel["id_pago"],
+                            "p_id_sesion": sesion_sel["id_sesion"],
+                            "p_importe": float(importe_a_imputar)
+                        }).execute()
+                        notificar_y_refrescar("Imputación registrada correctamente.")
+                    except Exception as e:
+                        st.error(f"No se pudo imputar el cobro: {e}")
+
+    with tab_cobros:
+        st.subheader("Historial de cobros recibidos")
+        if pagos_registrados:
+            filas_pagos = []
+            for pago in pagos_registrados:
+                paciente = pacientes_por_id.get(pago.get("id_paciente"), {})
+                aplicado = imputado_por_pago.get(pago["id_pago"], 0.0)
+                filas_pagos.append({
+                    "Fecha": pago.get("fecha_pago"),
+                    "Paciente": f'{paciente.get("apellido", "Paciente")}, {paciente.get("nombre", "")}'.strip(", "),
+                    "Recibido": float(pago.get("importe") or 0),
+                    "Imputado": aplicado,
+                    "Crédito": float(pago.get("importe") or 0) - aplicado,
+                    "Moneda": pago.get("moneda") or "ARS",
+                    "Medio": pago.get("forma_pago") or "—",
+                    "Observaciones": pago.get("observaciones") or "—"
+                })
+            st.dataframe(pd.DataFrame(filas_pagos), use_container_width=True, hide_index=True)
+            st.caption(f"{len(pagos_registrados)} cobro(s). Recibido, imputado y crédito se muestran por separado.")
+        else:
+            st.info("Todavía no hay cobros registrados.")
 
 # ============================================
 # TARIFAS PARTICULARES
