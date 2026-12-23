@@ -911,9 +911,11 @@ elif menu == "📆 Turnos":
                     turno_actual = turno_seleccionado_df.iloc[0]
                     estado_actual = turno_actual["estado"]
 
-                    # Consulta informativa de tarifa aplicable según fecha de la prestación.
-                    # El importe todavía no se persiste en sesiones: requiere actualizar la RPC transaccional.
+                    # Vista previa de la tarifa que la RPC guardará como importe previsto.
+                    # La tarifa se vuelve a validar en servidor al registrar la prestación.
                     fecha_turno_tarifa = str(turno_actual.get("fecha") or "")[:10]
+                    tarifa_aplicable = None
+                    tarifa_consulta_ok = False
                     try:
                         tarifas_turno = (
                             supabase.table("precios")
@@ -927,27 +929,34 @@ elif menu == "📆 Turnos":
                         )
                         tarifas_aplicables = [
                             t for t in tarifas_turno
-                            if not t.get("fecha_hasta") or str(t["fecha_hasta"])[:10] >= fecha_turno_tarifa
+                            if not t.get("fecha_hasta")
+                            or str(t["fecha_hasta"])[:10] >= fecha_turno_tarifa
                         ]
                         if len(tarifas_aplicables) == 1:
                             tarifa_aplicable = tarifas_aplicables[0]
-                            st.info(
-                                f"Tarifa particular aplicable a la fecha {fecha_turno_tarifa}: "
+                            tarifa_consulta_ok = True
+                            st.success(
+                                f"Importe previsto para esta prestación: "
                                 f'{tarifa_aplicable.get("moneda") or "ARS"} '
-                                f'{float(tarifa_aplicable.get("importe") or 0):,.2f}. ' 
-                                "Importe informativo: todavía no se guarda en la sesión."
+                                f'{float(tarifa_aplicable.get("importe") or 0):,.2f}. '
+                                "Este importe se guardará en la sesión al registrarla."
+                            )
+                            st.caption(
+                                "El importe cobrado se mantiene independiente y no se registra "
+                                "al confirmar que la prestación fue realizada."
                             )
                         elif len(tarifas_aplicables) > 1:
-                            st.warning(
+                            st.error(
                                 "Hay tarifas superpuestas para la fecha de este turno. "
-                                "No se puede determinar un importe único; revisar el historial."
+                                "No se puede registrar la prestación hasta corregirlas."
                             )
                         else:
                             st.warning(
-                                f"No hay tarifa particular configurada para {fecha_turno_tarifa}."
+                                f"No hay tarifa particular vigente para {fecha_turno_tarifa}. "
+                                "Registrá una tarifa antes de finalizar la prestación."
                             )
                     except Exception as e:
-                        st.warning(f"No se pudo consultar la tarifa de la sesión: {e}")
+                        st.error(f"No se pudo validar la tarifa de la prestación: {e}")
 
                     col_accion1, col_accion2, col_accion3 = st.columns(3)
 
@@ -1043,7 +1052,8 @@ elif menu == "📆 Turnos":
                             if st.button(
                                 "Registrar sesión realizada",
                                 type="primary",
-                                key="turnos_btn_registrar_sesion"
+                                key="turnos_btn_registrar_sesion",
+                                disabled=not tarifa_consulta_ok
                             ):
                                 try:
                                     with st.spinner("Registrando sesión realizada..."):
