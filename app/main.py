@@ -733,6 +733,115 @@ elif menu == "📆 Turnos":
     profesional_id = contexto_actual["id_profesional"]
     org_id_contexto = contexto_actual["id_organizacion"]
 
+    # Si se acaba de registrar una sesión realizada, completar el cobro aquí mismo.
+    sesion_cobro_pendiente = st.session_state.get("peps_sesion_pendiente_cobro")
+    if sesion_cobro_pendiente:
+        try:
+            consulta_sesion_cobro = (
+                supabase.table("sesiones")
+                .select("id_sesion, id_paciente, fecha, importe_previsto, moneda_prevista")
+                .eq("id_sesion", sesion_cobro_pendiente)
+                .eq("id_profesional", profesional_id)
+                .is_("fecha_caducacion", "null")
+                .limit(1).execute().data or []
+            )
+            if consulta_sesion_cobro:
+                sesion_cobro = consulta_sesion_cobro[0]
+                paciente_cobro = (
+                    supabase.table("pacientes")
+                    .select("id_paciente, nombre, apellido")
+                    .eq("id_paciente", sesion_cobro["id_paciente"])
+                    .eq("id_organizacion", org_id_contexto)
+                    .eq("id_profesional", profesional_id)
+                    .is_("fecha_caducacion", "null")
+                    .limit(1).execute().data or []
+                )
+                if paciente_cobro:
+                    paciente_cobro = paciente_cobro[0]
+                    moneda_sesion = sesion_cobro.get("moneda_prevista") or "ARS"
+                    importe_sesion = float(sesion_cobro.get("importe_previsto") or 0)
+                    st.success(
+                        f"Sesión realizada registrada. Ahora podés cargar el cobro de "
+                        f"{paciente_cobro.get('apellido', '')}, {paciente_cobro.get('nombre', '')}."
+                    )
+                    with st.container(border=True):
+                        st.subheader("💳 Registrar cobro de esta sesión")
+                        st.caption(
+                            f"Sesión del {sesion_cobro.get('fecha')} · "
+                            f"Importe previsto: {moneda_sesion} {importe_sesion:,.2f}"
+                        )
+                        with st.form("form_cobro_inmediato_sesion_v1"):
+                            col_fc, col_ic = st.columns(2)
+                            with col_fc:
+                                fecha_cobro_inmediato = st.date_input("Fecha del cobro", value=date.today())
+                            with col_ic:
+                                importe_cobro_inmediato = st.number_input(
+                                    f"Importe recibido ({moneda_sesion})", min_value=0.01,
+                                    value=max(0.01, importe_sesion), step=500.0, format="%.2f"
+                                )
+                            medio_cobro_inmediato = st.selectbox(
+                                "Medio de pago", ["Efectivo", "Transferencia", "Débito", "Crédito", "Mercado Pago", "Otro"]
+                            )
+                            imputar_inmediato = st.checkbox(
+                                "Imputar este cobro a la sesión recién realizada", value=True,
+                                help="Se imputará hasta cubrir el importe pendiente. Cualquier excedente quedará como crédito."
+                            )
+                            guardar_cobro_inmediato = st.form_submit_button(
+                                "Guardar cobro" , type="primary", use_container_width=True
+                            )
+                        if guardar_cobro_inmediato:
+                            try:
+                                alta_cobro = supabase.table("pagos").insert({
+                                    "id_organizacion": org_id_contexto,
+                                    "id_paciente": paciente_cobro["id_paciente"],
+                                    "id_profesional": profesional_id,
+                                    "fecha_pago": fecha_cobro_inmediato.isoformat(),
+                                    "importe": float(importe_cobro_inmediato),
+                                    "moneda": moneda_sesion,
+                                    "forma_pago": medio_cobro_inmediato,
+                                    "observaciones": f"Cobro de sesión del {sesion_cobro.get('fecha')}",
+                                    "usuario_alta": contexto_actual["id_usuario"]
+                                }).select("id_pago").execute()
+                                if not alta_cobro.data:
+                                    raise Exception("Supabase no devolvió el identificador del cobro.")
+                                id_pago_nuevo = alta_cobro.data[0]["id_pago"]
+                                mensaje_cobro = "Cobro registrado."
+                                if imputar_inmediato and importe_sesion > 0:
+                                    importe_imputar = min(float(importe_cobro_inmediato), importe_sesion)
+                                    try:
+                                        supabase.rpc("peps_imputar_pago", {
+                                            "p_id_pago": id_pago_nuevo,
+                                            "p_id_sesion": sesion_cobro["id_sesion"],
+                                            "p_importe": importe_imputar
+                                        }).execute()
+                                        mensaje_cobro += f" Se imputaron {moneda_sesion} {importe_imputar:,.2f}."
+                                        if float(importe_cobro_inmediato) > importe_imputar:
+                                            mensaje_cobro += " El excedente quedó como crédito disponible."
+                                    except Exception as e:
+                                        mensaje_cobro += (
+                                            " El cobro quedó registrado como crédito, pero la imputación "
+                                            f"no se pudo completar: {e}"
+                                        )
+                                elif importe_sesion <= 0:
+                                    mensaje_cobro += " La sesión no tiene tarifa; el cobro quedó como crédito."
+                                else:
+                                    mensaje_cobro += " El importe quedó como crédito disponible sin imputar."
+                                st.session_state.pop("peps_sesion_pendiente_cobro", None)
+                                notificar_y_refrescar(mensaje_cobro)
+                            except Exception as e:
+                                st.error(f"No se pudo registrar el cobro: {e}")
+                        if st.button("Ahora no; dejar la sesión sin cobrar", key="btn_omitir_cobro_sesion"):
+                            st.session_state.pop("peps_sesion_pendiente_cobro", None)
+                            st.info("La sesión quedó realizada. Podés registrar el cobro más tarde desde Pagos.")
+                            st.rerun()
+            else:
+                st.warning("No se encontró la sesión pendiente de cobro. Podés registrar el pago desde Pagos.")
+                if st.button("Cerrar aviso de cobro", key="btn_cerrar_aviso_cobro"):
+                    st.session_state.pop("peps_sesion_pendiente_cobro", None)
+                    st.rerun()
+        except Exception as e:
+            st.error(f"No se pudo preparar el cobro de la sesión: {e}")
+
     st.caption("Agenda y asignación de pacientes. Los datos se limitan al profesional autenticado.")
 
     # Vistas de agenda: día, semana o período personalizado.
@@ -1062,8 +1171,14 @@ elif menu == "📆 Turnos":
                                             {"p_id_turno": str(turno_elegido["id"])}
                                         ).execute()
                                     if resultado_sesion.data:
+                                        id_sesion_creada = resultado_sesion.data
+                                        if isinstance(id_sesion_creada, list) and id_sesion_creada:
+                                            id_sesion_creada = id_sesion_creada[0]
+                                        if isinstance(id_sesion_creada, dict):
+                                            id_sesion_creada = id_sesion_creada.get("id_sesion") or id_sesion_creada.get("peps_registrar_sesion_realizada")
+                                        st.session_state["peps_sesion_pendiente_cobro"] = str(id_sesion_creada)
                                         notificar_y_refrescar(
-                                            "Sesión registrada como realizada correctamente."
+                                            "Sesión realizada registrada. Completá el cobro en esta misma pantalla."
                                         )
                                     else:
                                         st.error(
@@ -1281,30 +1396,38 @@ elif menu == "💰 Pagos":
             if not pago_opciones:
                 st.info("No hay pagos que coincidan en paciente y moneda con las sesiones pendientes.")
             else:
-                with st.form("form_imputar_pago_v1"):
-                    pago_label = st.selectbox("Cobro disponible", list(pago_opciones.keys()))
-                    pago_sel, saldo_pago = pago_opciones[pago_label]
-                    sesiones_candidatas = [
-                        (s, pend, pac) for s, pend, pac in sesiones_con_deuda
-                        if s.get("id_paciente") == pago_sel.get("id_paciente")
-                        and (s.get("moneda_prevista") or "ARS") == (pago_sel.get("moneda") or "ARS")
-                    ]
-                    sesion_opciones = {
-                        f'{s.get("fecha")} {str(s.get("hora_inicio") or "")[:5]} · Pendiente {(s.get("moneda_prevista") or "ARS")} {pend:,.2f}': (s, pend)
-                        for s, pend, _ in sesiones_candidatas
-                    }
-                    if sesion_opciones:
-                        sesion_label = st.selectbox("Sesión a cancelar", list(sesion_opciones.keys()))
-                        sesion_sel, pendiente_sesion = sesion_opciones[sesion_label]
-                        importe_a_imputar = st.number_input(
-                            "Importe a imputar", min_value=0.01,
-                            max_value=float(min(saldo_pago, pendiente_sesion)),
-                            value=float(min(saldo_pago, pendiente_sesion)), step=100.0, format="%.2f"
-                        )
-                        confirmar_imputacion = st.form_submit_button("Confirmar imputación", type="primary", use_container_width=True)
-                    else:
-                        confirmar_imputacion = False
-                        st.info("El cobro elegido no tiene sesiones pendientes compatibles.")
+                pago_label = st.selectbox("Cobro disponible", list(pago_opciones.keys()), key="imputar_pago_seleccion")
+                pago_sel, saldo_pago = pago_opciones[pago_label]
+                sesiones_candidatas = [
+                    (s, pend, pac) for s, pend, pac in sesiones_con_deuda
+                    if s.get("id_paciente") == pago_sel.get("id_paciente")
+                    and (s.get("moneda_prevista") or "ARS") == (pago_sel.get("moneda") or "ARS")
+                ]
+                sesion_opciones = {
+                    f'{s.get("fecha")} {str(s.get("hora_inicio") or "")[:5]} · Pendiente {(s.get("moneda_prevista") or "ARS")} {pend:,.2f}': (s, pend)
+                    for s, pend, _ in sesiones_candidatas
+                }
+                if sesion_opciones:
+                    sesion_label = st.selectbox("Sesión a imputar", list(sesion_opciones.keys()), key="imputar_sesion_seleccion")
+                    sesion_sel, pendiente_sesion = sesion_opciones[sesion_label]
+                    sugerido = float(min(saldo_pago, pendiente_sesion))
+                    st.caption(
+                        f"Crédito disponible: {(pago_sel.get('moneda') or 'ARS')} {saldo_pago:,.2f} · "
+                        f"Deuda de la sesión: {(sesion_sel.get('moneda_prevista') or 'ARS')} {pendiente_sesion:,.2f}"
+                    )
+                    importe_a_imputar = st.number_input(
+                        "Importe a imputar", min_value=0.01,
+                        max_value=sugerido,
+                        value=sugerido, step=100.0, format="%.2f",
+                        key=f"imputar_importe_{pago_sel['id_pago']}_{sesion_sel['id_sesion']}"
+                    )
+                    confirmar_imputacion = st.button(
+                        "Confirmar imputación", type="primary", use_container_width=True,
+                        key="btn_confirmar_imputacion_v2"
+                    )
+                else:
+                    confirmar_imputacion = False
+                    st.info("El cobro elegido no tiene sesiones pendientes compatibles.")
                 if confirmar_imputacion:
                     try:
                         supabase.rpc("peps_imputar_pago", {
