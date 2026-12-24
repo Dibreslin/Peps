@@ -733,115 +733,6 @@ elif menu == "📆 Turnos":
     profesional_id = contexto_actual["id_profesional"]
     org_id_contexto = contexto_actual["id_organizacion"]
 
-    # Si se acaba de registrar una sesión realizada, completar el cobro aquí mismo.
-    sesion_cobro_pendiente = st.session_state.get("peps_sesion_pendiente_cobro")
-    if sesion_cobro_pendiente:
-        try:
-            consulta_sesion_cobro = (
-                supabase.table("sesiones")
-                .select("id_sesion, id_paciente, fecha, importe_previsto, moneda_prevista")
-                .eq("id_sesion", sesion_cobro_pendiente)
-                .eq("id_profesional", profesional_id)
-                .is_("fecha_caducacion", "null")
-                .limit(1).execute().data or []
-            )
-            if consulta_sesion_cobro:
-                sesion_cobro = consulta_sesion_cobro[0]
-                paciente_cobro = (
-                    supabase.table("pacientes")
-                    .select("id_paciente, nombre, apellido")
-                    .eq("id_paciente", sesion_cobro["id_paciente"])
-                    .eq("id_organizacion", org_id_contexto)
-                    .eq("id_profesional", profesional_id)
-                    .is_("fecha_caducacion", "null")
-                    .limit(1).execute().data or []
-                )
-                if paciente_cobro:
-                    paciente_cobro = paciente_cobro[0]
-                    moneda_sesion = sesion_cobro.get("moneda_prevista") or "ARS"
-                    importe_sesion = float(sesion_cobro.get("importe_previsto") or 0)
-                    st.success(
-                        f"Sesión realizada registrada. Ahora podés cargar el cobro de "
-                        f"{paciente_cobro.get('apellido', '')}, {paciente_cobro.get('nombre', '')}."
-                    )
-                    with st.container(border=True):
-                        st.subheader("💳 Registrar cobro de esta sesión")
-                        st.caption(
-                            f"Sesión del {sesion_cobro.get('fecha')} · "
-                            f"Importe previsto: {moneda_sesion} {importe_sesion:,.2f}"
-                        )
-                        with st.form("form_cobro_inmediato_sesion_v1"):
-                            col_fc, col_ic = st.columns(2)
-                            with col_fc:
-                                fecha_cobro_inmediato = st.date_input("Fecha del cobro", value=date.today())
-                            with col_ic:
-                                importe_cobro_inmediato = st.number_input(
-                                    f"Importe recibido ({moneda_sesion})", min_value=0.01,
-                                    value=max(0.01, importe_sesion), step=500.0, format="%.2f"
-                                )
-                            medio_cobro_inmediato = st.selectbox(
-                                "Medio de pago", ["Efectivo", "Transferencia", "Débito", "Crédito", "Mercado Pago", "Otro"]
-                            )
-                            imputar_inmediato = st.checkbox(
-                                "Imputar este cobro a la sesión recién realizada", value=True,
-                                help="Se imputará hasta cubrir el importe pendiente. Cualquier excedente quedará como crédito."
-                            )
-                            guardar_cobro_inmediato = st.form_submit_button(
-                                "Guardar cobro" , type="primary", use_container_width=True
-                            )
-                        if guardar_cobro_inmediato:
-                            try:
-                                alta_cobro = supabase.table("pagos").insert({
-                                    "id_organizacion": org_id_contexto,
-                                    "id_paciente": paciente_cobro["id_paciente"],
-                                    "id_profesional": profesional_id,
-                                    "fecha_pago": fecha_cobro_inmediato.isoformat(),
-                                    "importe": float(importe_cobro_inmediato),
-                                    "moneda": moneda_sesion,
-                                    "forma_pago": medio_cobro_inmediato,
-                                    "observaciones": f"Cobro de sesión del {sesion_cobro.get('fecha')}",
-                                    "usuario_alta": contexto_actual["id_usuario"]
-                                }).select("id_pago").execute()
-                                if not alta_cobro.data:
-                                    raise Exception("Supabase no devolvió el identificador del cobro.")
-                                id_pago_nuevo = alta_cobro.data[0]["id_pago"]
-                                mensaje_cobro = "Cobro registrado."
-                                if imputar_inmediato and importe_sesion > 0:
-                                    importe_imputar = min(float(importe_cobro_inmediato), importe_sesion)
-                                    try:
-                                        supabase.rpc("peps_imputar_pago", {
-                                            "p_id_pago": id_pago_nuevo,
-                                            "p_id_sesion": sesion_cobro["id_sesion"],
-                                            "p_importe": importe_imputar
-                                        }).execute()
-                                        mensaje_cobro += f" Se imputaron {moneda_sesion} {importe_imputar:,.2f}."
-                                        if float(importe_cobro_inmediato) > importe_imputar:
-                                            mensaje_cobro += " El excedente quedó como crédito disponible."
-                                    except Exception as e:
-                                        mensaje_cobro += (
-                                            " El cobro quedó registrado como crédito, pero la imputación "
-                                            f"no se pudo completar: {e}"
-                                        )
-                                elif importe_sesion <= 0:
-                                    mensaje_cobro += " La sesión no tiene tarifa; el cobro quedó como crédito."
-                                else:
-                                    mensaje_cobro += " El importe quedó como crédito disponible sin imputar."
-                                st.session_state.pop("peps_sesion_pendiente_cobro", None)
-                                notificar_y_refrescar(mensaje_cobro)
-                            except Exception as e:
-                                st.error(f"No se pudo registrar el cobro: {e}")
-                        if st.button("Ahora no; dejar la sesión sin cobrar", key="btn_omitir_cobro_sesion"):
-                            st.session_state.pop("peps_sesion_pendiente_cobro", None)
-                            st.info("La sesión quedó realizada. Podés registrar el cobro más tarde desde Pagos.")
-                            st.rerun()
-            else:
-                st.warning("No se encontró la sesión pendiente de cobro. Podés registrar el pago desde Pagos.")
-                if st.button("Cerrar aviso de cobro", key="btn_cerrar_aviso_cobro"):
-                    st.session_state.pop("peps_sesion_pendiente_cobro", None)
-                    st.rerun()
-        except Exception as e:
-            st.error(f"No se pudo preparar el cobro de la sesión: {e}")
-
     st.caption("Agenda y asignación de pacientes. Los datos se limitan al profesional autenticado.")
 
     # Vistas de agenda: día, semana o período personalizado.
@@ -950,6 +841,69 @@ elif menu == "📆 Turnos":
                     st.info("No hay turnos para el paciente y los filtros seleccionados.")
                     st.stop()
 
+                # Estado financiero de cada turno realizado: se calcula desde sesiones e imputaciones.
+                turnos_ids = df_turnos["id_turno"].dropna().astype(str).tolist()
+                sesiones_agenda = []
+                imputado_por_sesion_agenda = {}
+                sesion_por_turno_agenda = {}
+                try:
+                    if turnos_ids:
+                        sesiones_agenda = (
+                            supabase.table("sesiones")
+                            .select("id_sesion, id_turno, importe_previsto, moneda_prevista")
+                            .in_("id_turno", turnos_ids)
+                            .eq("id_profesional", profesional_id)
+                            .is_("fecha_caducacion", "null")
+                            .execute().data or []
+                        )
+                    ids_sesiones_agenda = [str(x["id_sesion"]) for x in sesiones_agenda]
+                    if ids_sesiones_agenda:
+                        imputaciones_agenda = (
+                            supabase.table("pagos_imputaciones")
+                            .select("id_sesion, importe")
+                            .in_("id_sesion", ids_sesiones_agenda)
+                            .eq("id_profesional", profesional_id)
+                            .is_("fecha_caducacion", "null")
+                            .execute().data or []
+                        )
+                        for imp_agenda in imputaciones_agenda:
+                            sid = str(imp_agenda["id_sesion"])
+                            imputado_por_sesion_agenda[sid] = (
+                                imputado_por_sesion_agenda.get(sid, 0.0)
+                                + float(imp_agenda.get("importe") or 0)
+                            )
+                    for sesion_agenda in sesiones_agenda:
+                        sesion_por_turno_agenda[str(sesion_agenda["id_turno"])] = sesion_agenda
+                except Exception as e:
+                    st.error(f"No se pudo calcular el estado de cobro de la agenda: {e}")
+                    st.stop()
+
+                def estado_cobro_turno(fila_turno):
+                    if str(fila_turno.get("estado", "")).lower() not in ("realizado", "realizada"):
+                        return "—", "—", "—"
+                    ses = sesion_por_turno_agenda.get(str(fila_turno.get("id_turno")))
+                    if not ses:
+                        return "Sin sesión", "—", "—"
+                    previsto = ses.get("importe_previsto")
+                    if previsto is None:
+                        return "Sin tarifa", "—", "—"
+                    previsto = float(previsto)
+                    imputado = imputado_por_sesion_agenda.get(str(ses["id_sesion"]), 0.0)
+                    saldo = max(0.0, previsto - imputado)
+                    moneda = ses.get("moneda_prevista") or "ARS"
+                    if saldo <= 0.005:
+                        estado = "Cobrado totalmente"
+                    elif imputado > 0.005:
+                        estado = "Cobrado parcialmente"
+                    else:
+                        estado = "Pendiente de cobro"
+                    return estado, f"{moneda} {imputado:,.2f}", f"{moneda} {saldo:,.2f}"
+
+                estados_cobro_agenda = df_turnos.apply(estado_cobro_turno, axis=1)
+                df_turnos["estado_cobro"] = [x[0] for x in estados_cobro_agenda]
+                df_turnos["importe_imputado"] = [x[1] for x in estados_cobro_agenda]
+                df_turnos["saldo_pendiente"] = [x[2] for x in estados_cobro_agenda]
+
                 if vista_agenda == "Mes":
                     st.subheader("Resumen diario del mes (días con turnos)")
                     dias_mes = pd.DataFrame({
@@ -983,9 +937,13 @@ elif menu == "📆 Turnos":
                     )
 
                 df_agenda = df_turnos[
-                    ["fecha", "hora_inicio", "hora_fin", "paciente_nombre", "estado"]
+                    ["fecha", "hora_inicio", "hora_fin", "paciente_nombre", "estado",
+                     "estado_cobro", "importe_imputado", "saldo_pendiente"]
                 ].copy()
-                df_agenda.columns = ["Fecha", "Inicio", "Fin", "Paciente", "Estado"]
+                df_agenda.columns = [
+                    "Fecha", "Inicio", "Fin", "Paciente", "Estado prestación",
+                    "Estado de cobro", "Imputado", "Saldo pendiente"
+                ]
                 st.dataframe(
                     df_agenda,
                     use_container_width=True,
@@ -1195,7 +1153,7 @@ elif menu == "📆 Turnos":
                             try:
                                 sesiones_turno_realizado = (
                                     supabase.table("sesiones")
-                                    .select("id_sesion")
+                                    .select("id_sesion, importe_previsto, moneda_prevista")
                                     .eq("id_turno", turno_elegido["id"])
                                     .eq("id_profesional", profesional_id)
                                     .is_("fecha_caducacion", "null")
@@ -1203,16 +1161,39 @@ elif menu == "📆 Turnos":
                                     .execute().data or []
                                 )
                                 if sesiones_turno_realizado:
-                                    st.success("La prestación ya está registrada.")
-                                    if st.button(
-                                        "Registrar cobro de esta sesión",
-                                        type="primary",
-                                        key="turnos_btn_abrir_cobro_sesion_realizada"
-                                    ):
-                                        st.session_state["peps_sesion_pendiente_cobro"] = str(
-                                            sesiones_turno_realizado[0]["id_sesion"]
-                                        )
-                                        st.rerun()
+                                    sesion_turno_accion = sesiones_turno_realizado[0]
+                                    sid_accion = str(sesion_turno_accion["id_sesion"])
+                                    imputaciones_accion = (
+                                        supabase.table("pagos_imputaciones")
+                                        .select("importe")
+                                        .eq("id_sesion", sid_accion)
+                                        .eq("id_profesional", profesional_id)
+                                        .is_("fecha_caducacion", "null")
+                                        .execute().data or []
+                                    )
+                                    total_imputado_accion = sum(
+                                        float(x.get("importe") or 0) for x in imputaciones_accion
+                                    )
+                                    previsto_accion = sesion_turno_accion.get("importe_previsto")
+                                    moneda_accion = sesion_turno_accion.get("moneda_prevista") or "ARS"
+                                    if previsto_accion is None:
+                                        st.warning("La prestación está registrada, pero no tiene tarifa prevista. El cobro debe registrarse desde Pagos como crédito.")
+                                    else:
+                                        saldo_accion = max(0.0, float(previsto_accion) - total_imputado_accion)
+                                        st.success("La prestación ya está registrada.")
+                                        if saldo_accion <= 0.005:
+                                            st.success(f"Cobrado totalmente · {moneda_accion} {total_imputado_accion:,.2f} / {float(previsto_accion):,.2f}")
+                                        else:
+                                            estado_cobro_accion = "Cobrado parcialmente" if total_imputado_accion > 0.005 else "Pendiente de cobro"
+                                            st.info(f"{estado_cobro_accion} · Imputado: {moneda_accion} {total_imputado_accion:,.2f} · Saldo: {moneda_accion} {saldo_accion:,.2f}")
+                                            if st.session_state.get("peps_sesion_pendiente_cobro") != sid_accion:
+                                                if st.button(
+                                                    "Registrar cobro de esta sesión",
+                                                    type="primary",
+                                                    key="turnos_btn_abrir_cobro_sesion_realizada"
+                                                ):
+                                                    st.session_state["peps_sesion_pendiente_cobro"] = sid_accion
+                                                    st.rerun()
                                 else:
                                     st.warning(
                                         "El turno figura realizado, pero no se encontró su sesión. "
@@ -1225,6 +1206,130 @@ elif menu == "📆 Turnos":
                                 "El registro de sesión realizada solo está habilitado "
                                 "para turnos en estado programado."
                             )
+
+                        # Si se acaba de registrar una sesión realizada, completar el cobro aquí mismo.
+                        sesion_cobro_pendiente = st.session_state.get("peps_sesion_pendiente_cobro")
+                        if sesion_cobro_pendiente:
+                            try:
+                                consulta_sesion_cobro = (
+                                    supabase.table("sesiones")
+                                    .select("id_sesion, id_paciente, fecha, importe_previsto, moneda_prevista")
+                                    .eq("id_sesion", sesion_cobro_pendiente)
+                                    .eq("id_profesional", profesional_id)
+                                    .is_("fecha_caducacion", "null")
+                                    .limit(1).execute().data or []
+                                )
+                                if consulta_sesion_cobro:
+                                    sesion_cobro = consulta_sesion_cobro[0]
+                                    paciente_cobro = (
+                                        supabase.table("pacientes")
+                                        .select("id_paciente, nombre, apellido")
+                                        .eq("id_paciente", sesion_cobro["id_paciente"])
+                                        .eq("id_organizacion", org_id_contexto)
+                                        .eq("id_profesional", profesional_id)
+                                        .is_("fecha_caducacion", "null")
+                                        .limit(1).execute().data or []
+                                    )
+                                    if paciente_cobro:
+                                        paciente_cobro = paciente_cobro[0]
+                                        moneda_sesion = sesion_cobro.get("moneda_prevista") or "ARS"
+                                        importe_sesion = float(sesion_cobro.get("importe_previsto") or 0)
+                                        imputaciones_sesion_cobro = (
+                                            supabase.table("pagos_imputaciones")
+                                            .select("importe")
+                                            .eq("id_sesion", sesion_cobro["id_sesion"])
+                                            .eq("id_profesional", profesional_id)
+                                            .is_("fecha_caducacion", "null")
+                                            .execute().data or []
+                                        )
+                                        total_imputado_sesion_cobro = sum(
+                                            float(x.get("importe") or 0) for x in imputaciones_sesion_cobro
+                                        )
+                                        saldo_sesion_cobro = max(0.0, importe_sesion - total_imputado_sesion_cobro)
+                                        st.success(
+                                            f"Sesión realizada registrada. Ahora podés cargar el cobro de "
+                                            f"{paciente_cobro.get('apellido', '')}, {paciente_cobro.get('nombre', '')}."
+                                        )
+                                        with st.container(border=True):
+                                            st.subheader("💳 Registrar cobro de esta sesión")
+                                            st.caption(
+                                                f"Sesión del {sesion_cobro.get('fecha')} · "
+                                                f"Previsto: {moneda_sesion} {importe_sesion:,.2f} · "
+                                                f"Imputado: {moneda_sesion} {total_imputado_sesion_cobro:,.2f} · "
+                                                f"Saldo: {moneda_sesion} {saldo_sesion_cobro:,.2f}"
+                                            )
+                                            with st.form("form_cobro_inmediato_sesion_v1"):
+                                                col_fc, col_ic = st.columns(2)
+                                                with col_fc:
+                                                    fecha_cobro_inmediato = st.date_input("Fecha del cobro", value=date.today())
+                                                with col_ic:
+                                                    importe_cobro_inmediato = st.number_input(
+                                                        f"Importe recibido ({moneda_sesion})", min_value=0.01,
+                                                        value=max(0.01, saldo_sesion_cobro), step=500.0, format="%.2f"
+                                                    )
+                                                medio_cobro_inmediato = st.selectbox(
+                                                    "Medio de pago", ["Efectivo", "Transferencia", "Débito", "Crédito", "Mercado Pago", "Otro"]
+                                                )
+                                                imputar_inmediato = st.checkbox(
+                                                    "Imputar este cobro a la sesión recién realizada", value=True,
+                                                    help="Se imputará hasta cubrir el importe pendiente. Cualquier excedente quedará como crédito."
+                                                )
+                                                guardar_cobro_inmediato = st.form_submit_button(
+                                                    "Guardar cobro" , type="primary", use_container_width=True
+                                                )
+                                            if guardar_cobro_inmediato:
+                                                try:
+                                                    alta_cobro = supabase.table("pagos").insert({
+                                                        "id_organizacion": org_id_contexto,
+                                                        "id_paciente": paciente_cobro["id_paciente"],
+                                                        "id_profesional": profesional_id,
+                                                        "fecha_pago": fecha_cobro_inmediato.isoformat(),
+                                                        "importe": float(importe_cobro_inmediato),
+                                                        "moneda": moneda_sesion,
+                                                        "forma_pago": medio_cobro_inmediato,
+                                                        "observaciones": f"Cobro de sesión del {sesion_cobro.get('fecha')}",
+                                                        "usuario_alta": contexto_actual["id_usuario"]
+                                                    }).select("id_pago").execute()
+                                                    if not alta_cobro.data:
+                                                        raise Exception("Supabase no devolvió el identificador del cobro.")
+                                                    id_pago_nuevo = alta_cobro.data[0]["id_pago"]
+                                                    mensaje_cobro = "Cobro registrado."
+                                                    if imputar_inmediato and saldo_sesion_cobro > 0:
+                                                        importe_imputar = min(float(importe_cobro_inmediato), saldo_sesion_cobro)
+                                                        try:
+                                                            supabase.rpc("peps_imputar_pago", {
+                                                                "p_id_pago": id_pago_nuevo,
+                                                                "p_id_sesion": sesion_cobro["id_sesion"],
+                                                                "p_importe": importe_imputar
+                                                            }).execute()
+                                                            mensaje_cobro += f" Se imputaron {moneda_sesion} {importe_imputar:,.2f}."
+                                                            if float(importe_cobro_inmediato) > importe_imputar:
+                                                                mensaje_cobro += " El excedente quedó como crédito disponible."
+                                                        except Exception as e:
+                                                            mensaje_cobro += (
+                                                                " El cobro quedó registrado como crédito, pero la imputación "
+                                                                f"no se pudo completar: {e}"
+                                                            )
+                                                    elif importe_sesion <= 0:
+                                                        mensaje_cobro += " La sesión no tiene tarifa; el cobro quedó como crédito."
+                                                    else:
+                                                        mensaje_cobro += " El importe quedó como crédito disponible sin imputar."
+                                                    st.session_state.pop("peps_sesion_pendiente_cobro", None)
+                                                    notificar_y_refrescar(mensaje_cobro)
+                                                except Exception as e:
+                                                    st.error(f"No se pudo registrar el cobro: {e}")
+                                            if st.button("Ahora no; dejar la sesión sin cobrar", key="btn_omitir_cobro_sesion"):
+                                                st.session_state.pop("peps_sesion_pendiente_cobro", None)
+                                                st.info("La sesión quedó realizada. Podés registrar el cobro más tarde desde Pagos.")
+                                                st.rerun()
+                                else:
+                                    st.warning("No se encontró la sesión pendiente de cobro. Podés registrar el pago desde Pagos.")
+                                    if st.button("Cerrar aviso de cobro", key="btn_cerrar_aviso_cobro"):
+                                        st.session_state.pop("peps_sesion_pendiente_cobro", None)
+                                        st.rerun()
+                            except Exception as e:
+                                st.error(f"No se pudo preparar el cobro de la sesión: {e}")
+
 
                     st.caption(
                         "No se ofrece un selector libre de estados: las transiciones deben "
