@@ -1189,6 +1189,37 @@ elif menu == "📆 Turnos":
                                     st.error(
                                         f"No se pudo registrar la sesión realizada: {str(e)}"
                                     )
+                        elif estado_actual in ("realizado", "realizada"):
+                            # Recuperación: si la prestación ya se registró pero el formulario
+                            # de cobro no llegó a mostrarse, permitir abrirlo desde el turno.
+                            try:
+                                sesiones_turno_realizado = (
+                                    supabase.table("sesiones")
+                                    .select("id_sesion")
+                                    .eq("id_turno", turno_elegido["id"])
+                                    .eq("id_profesional", profesional_id)
+                                    .is_("fecha_caducacion", "null")
+                                    .limit(1)
+                                    .execute().data or []
+                                )
+                                if sesiones_turno_realizado:
+                                    st.success("La prestación ya está registrada.")
+                                    if st.button(
+                                        "Registrar cobro de esta sesión",
+                                        type="primary",
+                                        key="turnos_btn_abrir_cobro_sesion_realizada"
+                                    ):
+                                        st.session_state["peps_sesion_pendiente_cobro"] = str(
+                                            sesiones_turno_realizado[0]["id_sesion"]
+                                        )
+                                        st.rerun()
+                                else:
+                                    st.warning(
+                                        "El turno figura realizado, pero no se encontró su sesión. "
+                                        "No vuelvas a registrar la prestación; revisaremos el vínculo."
+                                    )
+                            except Exception as e:
+                                st.error(f"No se pudo recuperar la sesión realizada: {e}")
                         else:
                             st.info(
                                 "El registro de sesión realizada solo está habilitado "
